@@ -1,0 +1,10 @@
+[package]
+name = "nugget-core"
+description = "Платформенно-независимое ядро Windows Nugget Killswitch: политика, машина состояний, конфиг, состояние, журнал"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

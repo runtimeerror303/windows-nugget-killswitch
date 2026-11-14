@@ -53,6 +53,7 @@ dependencies = [
  "nugget-core",
  "nugget-ipc",
  "nugget-net",
+ "nugget-wfp",
  "serde_json",
  "windows-service",
  "windows-sys 0.59.0",
@@ -64,6 +65,14 @@ version = "0.1.0"
 dependencies = [
  "nugget-core",
  "nugget-ipc",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "nugget-wfp"
+version = "0.1.0"
+dependencies = [
+ "nugget-core",
  "windows-sys 0.59.0",
 ]
 

@@ -310,6 +310,16 @@ impl Machine {
         self.last_observation.as_ref()
     }
 
+    /// Приказана ли сейчас полная блокировка (для сверки с WFP при старте службы).
+    pub fn full_block_wanted(&self) -> bool {
+        self.full_block_on
+    }
+
+    /// Приказана ли сейчас блокировка строгого режима.
+    pub fn strict_block_wanted(&self) -> bool {
+        self.strict_block_on
+    }
+
     pub fn snapshot(&self) -> PersistentState {
         PersistentState {
             trigger: self.trigger.clone(),

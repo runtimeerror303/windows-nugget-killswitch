@@ -5,7 +5,7 @@
 //! nugget-tray --admin <команда> [--pipe NAME]
 //!                                           одна команда службе с правами администратора:
 //!                                           pause <минуты|inf>, resume, observe on|off,
-//!                                           strict on|off, settings
+//!                                           strict on|off, settings, recover, accept
 //! ```
 //!
 //! `--pipe` — отладочный канал (`nugget-svc console --pipe …`); с ним трей не требует,
@@ -19,6 +19,8 @@ mod admin;
 mod autostart;
 #[cfg(windows)]
 mod client;
+#[cfg(windows)]
+mod closewin;
 #[cfg(windows)]
 mod icons;
 mod text;

@@ -1,9 +1,11 @@
-//! Автозапуск трея для текущего пользователя: `HKCU\...\Run`.
+//! Автозапуск трея: `HKCU\...\Run` (текущий пользователь) или `HKLM\...\Run`
+//! (для всех пользователей — ставит установщик, менять можно только с правами администратора).
 
 use std::ptr::null_mut;
 
 use windows_sys::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW,
+    RegGetValueW, RegSetKeyValueW,
 };
 
 use crate::win::wide;
@@ -11,12 +13,12 @@ use crate::win::wide;
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const VALUE: &str = "NuggetKillswitchTray";
 
-pub fn is_enabled() -> bool {
+fn present(root: HKEY) -> bool {
     let (k, v) = (wide(RUN_KEY), wide(VALUE));
     let mut size = 0u32;
     let r = unsafe {
         RegGetValueW(
-            HKEY_CURRENT_USER,
+            root,
             k.as_ptr(),
             v.as_ptr(),
             RRF_RT_REG_SZ,
@@ -26,6 +28,16 @@ pub fn is_enabled() -> bool {
         )
     };
     r == 0
+}
+
+/// Автозапуск для текущего пользователя.
+pub fn is_enabled() -> bool {
+    present(HKEY_CURRENT_USER)
+}
+
+/// Автозапуск для всех пользователей (установщик).
+pub fn machine_wide() -> bool {
+    present(HKEY_LOCAL_MACHINE)
 }
 
 pub fn set(enabled: bool) -> Result<(), String> {

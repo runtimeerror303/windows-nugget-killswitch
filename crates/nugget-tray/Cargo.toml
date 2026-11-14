@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "nugget-tray"
 description = "Иконка в трее Windows Nugget Killswitch"
 version.workspace = true

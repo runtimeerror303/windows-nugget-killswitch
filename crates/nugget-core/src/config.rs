@@ -143,6 +143,10 @@ impl TunnelConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BlockConfig {
+    /// Разрешать DNS (порт 53) при блокировке. Без этого служба не сможет проверить
+    /// адрес в режиме восстановления и в строгом режиме: DNS-запросы Windows делает
+    /// системная служба DNS-клиента, а не процесс, которому разрешена сеть.
+    pub allow_dns: bool,
     pub allow_lan: bool,
     pub allow_radmin: bool,
     pub radmin_adapter_match: String,
@@ -158,6 +162,7 @@ impl Default for BlockConfig {
     fn default() -> Self {
         let amnezia = |exe: &str| format!(r"C:\Program Files\AmneziaVPN\{exe}");
         BlockConfig {
+            allow_dns: true,
             allow_lan: false,
             allow_radmin: false,
             radmin_adapter_match: "Radmin VPN".into(),
@@ -382,6 +387,15 @@ impl Config {
             if !is_absolute_windows_path(p) {
                 err("block.vpn_client_paths", format!("«{p}» — не полный путь"));
             }
+        }
+        if self.block.vpn_client_paths.len() + self.block.vpn_server_endpoints.len() > 64 {
+            err(
+                "block",
+                "не больше 64 исключений (программы VPN и адреса серверов)".into(),
+            );
+        }
+        if self.programs.len() > 128 {
+            err("programs", "не больше 128 программ".into());
         }
         for ep in &self.block.vpn_server_endpoints {
             if ep.parse::<SocketAddr>().is_err() {

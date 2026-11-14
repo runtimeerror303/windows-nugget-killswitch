@@ -6,6 +6,8 @@
 //! nugget-svc uninstall           остановить и удалить службу (администратор)
 //! nugget-svc console [--data-dir DIR] [--pipe NAME]
 //!                                отладочный запуск в консоли, Ctrl+C — выход
+//! nugget-svc emergency-unblock   остановить службу, снять все блокировки, поставить на паузу
+//! nugget-svc wfp-test [СЕКУНДЫ]  проверить блокировку WFP (снимается сама по окончании)
 //! ```
 
 mod core;
@@ -15,9 +17,13 @@ mod paths;
 #[cfg(windows)]
 mod app;
 #[cfg(windows)]
+mod enforce;
+#[cfg(windows)]
 mod install;
 #[cfg(windows)]
 mod probes;
+#[cfg(windows)]
+mod procs;
 #[cfg(windows)]
 mod server;
 #[cfg(windows)]
@@ -44,6 +50,20 @@ fn real_main() -> Result<(), String> {
         Some("install") => install::install(),
         Some("uninstall") => install::uninstall(),
         Some("console") => console(&args[1..]),
+        Some("emergency-unblock" | "--emergency-unblock") => install::emergency_unblock(),
+        Some("wfp-test") => {
+            let secs = match args.get(1) {
+                Some(s) => s
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|n| (1..=300).contains(n))
+                    .ok_or("длительность — от 1 до 300 секунд")?,
+                None => 15,
+            };
+            let cfg = nugget_core::config::Config::load(&paths::DataPaths::system_default().config)
+                .unwrap_or_default();
+            enforce::self_test(&cfg, secs)
+        }
         Some("--help" | "-h" | "help") => {
             println!("{}", HELP);
             Ok(())
@@ -57,7 +77,9 @@ const HELP: &str = "\
 nugget-svc install             установить и запустить службу (администратор)
 nugget-svc uninstall           остановить и удалить службу (администратор)
 nugget-svc console [--data-dir DIR] [--pipe NAME]
-                               отладочный запуск в консоли, Ctrl+C — выход";
+                               отладочный запуск в консоли, Ctrl+C — выход
+nugget-svc emergency-unblock   остановить службу, снять все блокировки, поставить на паузу
+nugget-svc wfp-test [СЕКУНДЫ]  проверить блокировку WFP (снимается сама по окончании)";
 
 #[cfg(windows)]
 fn console(args: &[String]) -> Result<(), String> {

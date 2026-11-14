@@ -16,12 +16,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use nugget_core::UnixMs;
 use nugget_core::addr::{Family, IpNet};
-use nugget_core::config::{Config, LoadError};
+use nugget_core::config::{Config, DisarmAction, LoadError, ProgramAction, ProgramRule};
 use nugget_core::journal::{Journal, JournalEvent};
-use nugget_core::machine::{Action, CheckObservation, Event, Machine, Phase, RejectReason};
+use nugget_core::machine::{
+    Action, CheckObservation, Event, Machine, Notice, Phase, ProgramPhase, RejectReason,
+};
 use nugget_core::policy::FamilyMode;
 use nugget_core::state::PersistentState;
-use nugget_ipc::{ErrorCode, NOTICE_BACKLOG, NumberedNotice, Request, Response, Status};
+use nugget_ipc::{
+    CloseRequest, ErrorCode, NOTICE_BACKLOG, NumberedNotice, Request, Response, Status,
+};
 use nugget_net::check::{RouteReport, RouteVia, ServiceKind, ServiceSignal};
 
 use crate::hub::StatusHub;
@@ -73,6 +77,58 @@ pub trait Probes: Send {
     fn route(&mut self, cfg: &Config) -> Option<RouteReport>;
 }
 
+/// Результат действия исполнителя: заметки для журнала и признак полного успеха.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct EnforceReport {
+    pub complete: bool,
+    pub notes: Vec<String>,
+}
+
+impl EnforceReport {
+    pub fn ok() -> Self {
+        EnforceReport {
+            complete: true,
+            notes: Vec::new(),
+        }
+    }
+
+    pub fn fail(&mut self, note: String) {
+        self.complete = false;
+        self.notes.push(note);
+    }
+}
+
+/// Действия, меняющие систему (WFP, процессы, адаптеры). В тестах — подставной объект.
+pub trait Enforcer: Send {
+    /// Полная блокировка после срабатывания (+ разрыв TCP, + адаптеры по настройке).
+    fn apply_block(&mut self, cfg: &Config) -> EnforceReport;
+    fn remove_block(&mut self, cfg: &Config) -> EnforceReport;
+    fn apply_strict(&mut self, cfg: &Config) -> EnforceReport;
+    fn remove_strict(&mut self) -> EnforceReport;
+    /// Отрезать сеть программам (по путям exe).
+    fn cut_programs(&mut self, paths: &[String]) -> EnforceReport;
+    fn restore_programs(&mut self) -> EnforceReport;
+    /// Принудительно завершить ещё работающие программы (там, где это разрешено).
+    fn terminate_programs(&mut self, rules: &[ProgramRule]) -> EnforceReport;
+    /// Блокировка при загрузке Windows (строгий режим).
+    fn sync_boot(&mut self, enabled: bool) -> EnforceReport;
+    /// Снять наборы фильтров, которые не нужны текущему состоянию (после перезапуска).
+    fn cleanup(&mut self, keep_full: bool, keep_strict: bool, keep_programs: bool)
+    -> EnforceReport;
+}
+
+/// Закрытие программ: мягко через треи, затем принудительно.
+#[derive(Debug, Clone)]
+struct CloseJob {
+    id: u64,
+    rules: Vec<ProgramRule>,
+    /// Сколько ещё проходов (программа могла перезапуститься).
+    passes_left: u8,
+}
+
+/// Пауза между повторными проходами закрытия программ.
+const CLOSE_REPEAT_MS: u64 = 3000;
+
 pub fn now_ms() -> UnixMs {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -88,6 +144,8 @@ struct Timers {
     burst_start: Option<UnixMs>,
     next_background: Option<UnixMs>,
     route_recheck: Option<UnixMs>,
+    /// Срок принудительного закрытия программ.
+    close_force: Option<UnixMs>,
 }
 
 pub struct Core {
@@ -111,10 +169,19 @@ pub struct Core {
     route_bypass: Option<bool>,
     tunnel_running: bool,
     client_running: bool,
+    enforcer: Box<dyn Enforcer>,
+    close_job: Option<CloseJob>,
+    next_close_id: u64,
+    programs_cut: bool,
 }
 
 impl Core {
-    pub fn start(paths: DataPaths, probes: Box<dyn Probes>, now: UnixMs) -> (Core, Arc<StatusHub>) {
+    pub fn start(
+        paths: DataPaths,
+        probes: Box<dyn Probes>,
+        enforcer: Box<dyn Enforcer>,
+        now: UnixMs,
+    ) -> (Core, Arc<StatusHub>) {
         let mut early_notes = Vec::new();
         if let Err(e) = std::fs::create_dir_all(&paths.dir) {
             early_notes.push(format!("Не удалось создать папку данных: {e}"));
@@ -160,6 +227,7 @@ impl Core {
             config_error: config_error.clone(),
             data_dir: paths.dir.clone(),
             notices: Vec::new(),
+            close_request: None,
         }));
 
         let mut core = Core {
@@ -182,6 +250,10 @@ impl Core {
             route_bypass: None,
             tunnel_running: false,
             client_running: false,
+            enforcer,
+            close_job: None,
+            next_close_id: 1,
+            programs_cut: false,
         };
         for n in early_notes {
             core.note(n);
@@ -192,6 +264,12 @@ impl Core {
             ));
         }
         core.apply(actions, now, &mut Vec::new());
+        // Сверка WFP с состоянием: после перезапуска могли остаться лишние наборы фильтров.
+        let full = core.machine.full_block_wanted();
+        let strict = core.machine.strict_block_wanted();
+        let r = core.enforcer.cleanup(full, strict, full);
+        core.report(r);
+        core.sync_boot();
         core.publish();
         (core, hub)
     }
@@ -274,6 +352,7 @@ impl Core {
             self.timers.debounce_until,
             self.timers.next_background,
             self.timers.route_recheck,
+            self.timers.close_force,
         ]
         .into_iter()
         .flatten()
@@ -281,6 +360,10 @@ impl Core {
     }
 
     pub fn on_timers(&mut self, now: UnixMs) {
+        if self.timers.close_force.is_some_and(|t| t <= now) {
+            self.timers.close_force = None;
+            self.force_close_pass(now);
+        }
         if let Phase::Paused {
             until_unix_ms: Some(t),
         } = self.machine.phase()
@@ -516,6 +599,7 @@ impl Core {
                     self.cfg = c;
                     self.note(format!("Конфиг перечитан ({who})"));
                     self.event(Event::ConfigChanged, now, &mut rejects);
+                    self.sync_boot();
                 }
                 Err(e) => {
                     let msg = e.to_string();
@@ -524,6 +608,24 @@ impl Core {
                 }
             },
             Request::BeginRecovery => self.event(Event::BeginRecovery, now, &mut rejects),
+            Request::AcceptCurrentAddress => {
+                let pick = |f: Family| match self.cfg.policy(f).mode {
+                    FamilyMode::Monitor => self
+                        .machine
+                        .last_observation()
+                        .and_then(|o| o.get(f).addr()),
+                    _ => None,
+                };
+                let (v4, v6) = (pick(Family::V4), pick(Family::V6));
+                if v4.is_none() && v6.is_none() {
+                    return Response::error(
+                        ErrorCode::Rejected,
+                        "Нет проверенного адреса для контролируемых семейств — сначала «Проверить сейчас»",
+                    );
+                }
+                self.note(format!("Принятие текущего адреса ({who})"));
+                self.accept_addresses(v4, v6, now);
+            }
             Request::RecoveryDecision { decision } => {
                 self.event(Event::RecoveryDecision(decision), now, &mut rejects)
             }
@@ -559,6 +661,7 @@ impl Core {
         self.config_error = None;
         self.note(journal_text.into());
         self.event(Event::ConfigChanged, now, &mut Vec::new());
+        self.sync_boot();
         Ok(())
     }
 
@@ -574,22 +677,28 @@ impl Core {
                 // Машина просит проверку после событий — сеть могла измениться.
                 Action::RequestCheck => self.request_check(true),
                 Action::ApplyBlock => {
-                    self.note("Блокировка WFP ещё не реализована (этап 3)".into());
-                    let more = self.machine.handle(
-                        &self.cfg,
-                        now,
-                        Event::BlockApplied { complete: false },
-                    );
+                    let r = self.enforcer.apply_block(&self.cfg);
+                    let complete = self.report(r);
+                    let more =
+                        self.machine
+                            .handle(&self.cfg, now, Event::BlockApplied { complete });
                     queue.extend(more);
                 }
-                Action::RemoveBlock | Action::ApplyStrictBlock | Action::RemoveStrictBlock => {
-                    self.note(format!("{action:?}: WFP ещё не реализован (этап 3)"));
+                Action::RemoveBlock => {
+                    let r = self.enforcer.remove_block(&self.cfg);
+                    self.report(r);
+                    self.restore_programs();
+                    self.cancel_close();
                 }
-                Action::HandlePrograms(phase) => {
-                    self.note(format!(
-                        "Обработка программ ({phase:?}) ещё не реализована (этап 4)"
-                    ));
+                Action::ApplyStrictBlock => {
+                    let r = self.enforcer.apply_strict(&self.cfg);
+                    self.report(r);
                 }
+                Action::RemoveStrictBlock => {
+                    let r = self.enforcer.remove_strict();
+                    self.report(r);
+                }
+                Action::HandlePrograms(phase) => self.handle_programs(phase, now),
                 Action::AcceptAddresses { v4, v6 } => self.accept_addresses(v4, v6, now),
                 Action::Persist(state) => {
                     if let Err(e) = state.save(&self.paths.state) {
@@ -597,6 +706,10 @@ impl Core {
                     }
                 }
                 Action::Notify(notice) => {
+                    // Защита снова взведена: программам, отрезанным при отключении VPN, сеть возвращается.
+                    if notice == Notice::Armed {
+                        self.restore_programs();
+                    }
                     self.notices.push_back(NumberedNotice {
                         id: self.next_notice_id,
                         notice,
@@ -612,6 +725,85 @@ impl Core {
                 }
                 Action::Reject(r) => rejects.push(r),
             }
+        }
+    }
+
+    /// Пишет заметки исполнителя в журнал. Возвращает признак полного успеха.
+    fn report(&mut self, r: EnforceReport) -> bool {
+        for n in r.notes {
+            self.note(n);
+        }
+        r.complete
+    }
+
+    fn sync_boot(&mut self) {
+        let enabled = self.cfg.strict_mode && !self.cfg.observe_only;
+        let r = self.enforcer.sync_boot(enabled);
+        self.report(r);
+    }
+
+    fn handle_programs(&mut self, phase: ProgramPhase, now: UnixMs) {
+        let (cut, close): (Vec<ProgramRule>, Vec<ProgramRule>) = match phase {
+            ProgramPhase::Trigger => self
+                .cfg
+                .programs
+                .iter()
+                .cloned()
+                .partition(|r| r.action == ProgramAction::CutNetwork),
+            ProgramPhase::Disarm(DisarmAction::Nothing) => (vec![], vec![]),
+            ProgramPhase::Disarm(DisarmAction::CutNetwork) => (self.cfg.programs.clone(), vec![]),
+            ProgramPhase::Disarm(DisarmAction::Close) => (vec![], self.cfg.programs.clone()),
+        };
+        if !cut.is_empty() {
+            let paths: Vec<String> = cut.iter().map(|r| r.path.clone()).collect();
+            let r = self.enforcer.cut_programs(&paths);
+            self.programs_cut = true;
+            self.report(r);
+        }
+        if !close.is_empty() {
+            let id = self.next_close_id;
+            self.next_close_id += 1;
+            let wait = close
+                .iter()
+                .map(|r| r.close_timeout_secs)
+                .max()
+                .unwrap_or(5);
+            self.note(format!(
+                "Закрытие программ: треям отправлена просьба закрыть окна, принудительно — через {wait} с"
+            ));
+            self.close_job = Some(CloseJob {
+                id,
+                rules: close,
+                passes_left: 3,
+            });
+            self.timers.close_force = Some(now + u64::from(wait) * 1000);
+        }
+    }
+
+    /// Проход принудительного закрытия; повторяется, чтобы поймать перезапуск программ.
+    fn force_close_pass(&mut self, now: UnixMs) {
+        let Some(mut job) = self.close_job.take() else {
+            return;
+        };
+        let r = self.enforcer.terminate_programs(&job.rules);
+        self.report(r);
+        job.passes_left = job.passes_left.saturating_sub(1);
+        if job.passes_left > 0 {
+            self.timers.close_force = Some(now + CLOSE_REPEAT_MS);
+            self.close_job = Some(job);
+        }
+    }
+
+    fn cancel_close(&mut self) {
+        self.close_job = None;
+        self.timers.close_force = None;
+    }
+
+    fn restore_programs(&mut self) {
+        if self.programs_cut {
+            let r = self.enforcer.restore_programs();
+            self.report(r);
+            self.programs_cut = false;
         }
     }
 
@@ -661,6 +853,10 @@ impl Core {
             config_error: self.config_error.clone(),
             data_dir: self.paths.dir.clone(),
             notices: self.notices.iter().cloned().collect(),
+            close_request: self.close_job.as_ref().map(|j| CloseRequest {
+                id: j.id,
+                paths: j.rules.iter().map(|r| r.path.clone()).collect(),
+            }),
         });
     }
 }
@@ -762,17 +958,83 @@ mod tests {
         }
     }
 
+    /// Подставной исполнитель: записывает вызовы.
+    #[derive(Clone, Default)]
+    struct FakeEnf(Arc<Mutex<Vec<String>>>);
+
+    impl FakeEnf {
+        fn calls(&self) -> Vec<String> {
+            self.0.lock().unwrap().clone()
+        }
+        fn push(&self, s: impl Into<String>) -> EnforceReport {
+            self.0.lock().unwrap().push(s.into());
+            EnforceReport::ok()
+        }
+        fn clear(&self) {
+            self.0.lock().unwrap().clear();
+        }
+    }
+
+    impl Enforcer for FakeEnf {
+        fn apply_block(&mut self, _: &Config) -> EnforceReport {
+            self.push("apply_block")
+        }
+        fn remove_block(&mut self, _: &Config) -> EnforceReport {
+            self.push("remove_block")
+        }
+        fn apply_strict(&mut self, _: &Config) -> EnforceReport {
+            self.push("apply_strict")
+        }
+        fn remove_strict(&mut self) -> EnforceReport {
+            self.push("remove_strict")
+        }
+        fn cut_programs(&mut self, paths: &[String]) -> EnforceReport {
+            self.push(format!("cut {}", paths.join(",")))
+        }
+        fn restore_programs(&mut self) -> EnforceReport {
+            self.push("restore_programs")
+        }
+        fn terminate_programs(&mut self, rules: &[ProgramRule]) -> EnforceReport {
+            self.push(format!("terminate {}", rules.len()))
+        }
+        fn sync_boot(&mut self, enabled: bool) -> EnforceReport {
+            self.push(format!("boot {enabled}"))
+        }
+        fn cleanup(&mut self, f: bool, s: bool, p: bool) -> EnforceReport {
+            self.push(format!("cleanup {f} {s} {p}"))
+        }
+    }
+
     const CALLER: Caller = Caller {
         process_id: 1,
         session_id: 1,
     };
 
     fn start(tag: &str) -> (Dir, DataPaths, Core, Arc<StatusHub>, Fake) {
+        let (d, paths, core, hub, fake, _) = start_with(tag, None);
+        (d, paths, core, hub, fake)
+    }
+
+    /// Запуск с заранее записанным конфигом.
+    fn start_with(
+        tag: &str,
+        config: Option<&str>,
+    ) -> (Dir, DataPaths, Core, Arc<StatusHub>, Fake, FakeEnf) {
         let d = Dir::new(tag);
         let paths = DataPaths::new(&d.0);
+        if let Some(c) = config {
+            std::fs::create_dir_all(&paths.dir).unwrap();
+            std::fs::write(&paths.config, c).unwrap();
+        }
         let fake = Fake::default();
-        let (core, hub) = Core::start(paths.clone(), Box::new(fake.clone()), T0);
-        (d, paths, core, hub, fake)
+        let enf = FakeEnf::default();
+        let (core, hub) = Core::start(
+            paths.clone(),
+            Box::new(fake.clone()),
+            Box::new(enf.clone()),
+            T0,
+        );
+        (d, paths, core, hub, fake, enf)
     }
 
     /// Конфиг с разрешённой подсетью, режим наблюдения.
@@ -848,7 +1110,12 @@ mod tests {
         let paths = DataPaths::new(&d.0);
         std::fs::create_dir_all(&paths.dir).unwrap();
         std::fs::write(&paths.config, r#"{ "check": { "quorum": 9 } }"#).unwrap();
-        let (core, hub) = Core::start(paths.clone(), Box::new(NoProbes), T0);
+        let (core, hub) = Core::start(
+            paths.clone(),
+            Box::new(NoProbes),
+            Box::new(FakeEnf::default()),
+            T0,
+        );
         assert!(hub.snapshot().config_error.is_some());
         assert_eq!(core.config(), &Config::default());
         assert!(
@@ -917,7 +1184,7 @@ mod tests {
     }
 
     #[test]
-    fn restored_trigger_reports_partial_block_until_wfp_exists() {
+    fn restored_trigger_reapplies_block() {
         let d = Dir::new("trigger");
         let paths = DataPaths::new(&d.0);
         std::fs::create_dir_all(&paths.dir).unwrap();
@@ -932,20 +1199,19 @@ mod tests {
         }
         .save(&paths.state)
         .unwrap();
-        let (core, hub) = Core::start(paths, Box::new(NoProbes), T0);
+        let (core, hub) = Core::start(paths, Box::new(NoProbes), Box::new(FakeEnf::default()), T0);
         assert_eq!(
             core.phase(),
             &Phase::Triggered {
-                block: nugget_core::machine::BlockStatus::Partial
+                block: nugget_core::machine::BlockStatus::Complete
             }
         );
-        assert!(hub.snapshot().notices.iter().any(|n| matches!(
-            n.notice,
-            Notice::Triggered {
-                complete: false,
-                ..
-            }
-        )));
+        assert!(
+            hub.snapshot()
+                .notices
+                .iter()
+                .any(|n| matches!(n.notice, Notice::Triggered { complete: true, .. }))
+        );
     }
 
     #[test]
@@ -1207,5 +1473,175 @@ mod tests {
             caller: CALLER,
             reply: tx,
         }
+    }
+
+    const PROTECT_CFG: &str = r#"{
+        "observe_only": false,
+        "ipv4": { "entries": ["198.51.100.0/24"] },
+        "programs": [
+            { "path": "C:\\Apps\\torrent.exe", "action": "cut_network" },
+            { "path": "C:\\Apps\\chat.exe", "action": "close", "close_timeout_secs": 4, "allow_force": true }
+        ],
+        "on_disarm": "cut_network"
+    }"#;
+
+    /// Взведённая защита в боевом режиме.
+    fn armed_protect(tag: &str) -> (Dir, Core, Arc<StatusHub>, FakeEnf) {
+        let (d, _paths, mut core, hub, _fake, enf) = start_with(tag, Some(PROTECT_CFG));
+        core.handle(CoreMsg::CheckDone(ok_obs()), T0);
+        svc(&mut core, ServiceKind::Client, ServiceSignal::Running, T0);
+        svc(&mut core, ServiceKind::Tunnel, ServiceSignal::Running, T0);
+        core.handle(CoreMsg::CheckDone(ok_obs()), T0);
+        core.handle(CoreMsg::CheckDone(ok_obs()), T0);
+        assert_eq!(core.phase(), &Phase::Armed);
+        enf.clear();
+        (d, core, hub, enf)
+    }
+
+    #[test]
+    fn startup_cleans_stale_filters_and_syncs_boot() {
+        let (_d, _p, _core, _hub, _f, enf) = start_with(
+            "cleanup",
+            Some(
+                r#"{ "strict_mode": true, "observe_only": false, "ipv4": { "entries": ["198.51.100.0/24"] } }"#,
+            ),
+        );
+        let calls = enf.calls();
+        assert!(
+            calls.contains(&"cleanup false true false".to_string()),
+            "{calls:?}"
+        );
+        assert!(calls.contains(&"boot true".to_string()));
+        assert!(
+            calls.contains(&"apply_strict".to_string()),
+            "строгий режим до подтверждения"
+        );
+    }
+
+    #[test]
+    fn trigger_blocks_cuts_and_closes_programs() {
+        let (_d, mut core, hub, enf) = armed_protect("trigger-protect");
+        core.handle(CoreMsg::CheckDone(leak_obs()), T0 + 100);
+        let calls = enf.calls();
+        assert_eq!(calls[0], "apply_block", "сначала блокировка: {calls:?}");
+        assert!(
+            calls.contains(&r"cut C:\Apps\torrent.exe".to_string()),
+            "{calls:?}"
+        );
+        core.publish();
+        let s = hub.snapshot();
+        assert!(matches!(s.phase, Phase::Triggered { .. }));
+        let req = s.close_request.expect("просьба треям закрыть окна");
+        assert_eq!(req.paths, vec![r"C:\Apps\chat.exe".to_string()]);
+        // через 4 с — принудительно, ещё два повторных прохода
+        assert_eq!(core.next_deadline(), Some(T0 + 100 + 4000));
+        core.on_timers(T0 + 4100);
+        core.on_timers(T0 + 7100);
+        core.on_timers(T0 + 10100);
+        let n = enf
+            .calls()
+            .iter()
+            .filter(|c| c.starts_with("terminate"))
+            .count();
+        assert_eq!(n, 3);
+        core.publish();
+        assert!(hub.snapshot().close_request.is_none());
+    }
+
+    #[test]
+    fn recovery_unblock_restores_network_and_programs() {
+        let (_d, mut core, _hub, enf) = armed_protect("unblock");
+        core.handle(CoreMsg::CheckDone(leak_obs()), T0 + 100);
+        assert_eq!(
+            core.command(Request::BeginRecovery, CALLER, T0 + 200),
+            Response::Ok
+        );
+        core.handle(CoreMsg::CheckDone(ok_obs()), T0 + 300);
+        enf.clear();
+        assert_eq!(
+            core.command(
+                Request::RecoveryDecision {
+                    decision: nugget_core::machine::RecoveryDecision::Unblock
+                },
+                CALLER,
+                T0 + 400
+            ),
+            Response::Ok
+        );
+        let calls = enf.calls();
+        assert!(calls.contains(&"remove_block".to_string()), "{calls:?}");
+        assert!(calls.contains(&"restore_programs".to_string()), "{calls:?}");
+        assert_eq!(core.phase(), &Phase::Disarmed);
+    }
+
+    #[test]
+    fn disarm_cuts_programs_and_rearm_restores() {
+        let (_d, mut core, _hub, enf) = armed_protect("disarm");
+        svc(
+            &mut core,
+            ServiceKind::Tunnel,
+            ServiceSignal::Stopped {
+                exit_code: 0,
+                specific: 0,
+            },
+            T0 + 10,
+        );
+        assert_eq!(core.phase(), &Phase::Disarmed);
+        assert!(
+            enf.calls().iter().any(|c| c.starts_with("cut ")),
+            "{:?}",
+            enf.calls()
+        );
+        enf.clear();
+        svc(
+            &mut core,
+            ServiceKind::Tunnel,
+            ServiceSignal::Running,
+            T0 + 20,
+        );
+        core.handle(CoreMsg::CheckDone(ok_obs()), T0 + 30);
+        assert_eq!(core.phase(), &Phase::Armed);
+        assert_eq!(enf.calls(), vec!["restore_programs".to_string()]);
+    }
+
+    #[test]
+    fn accept_current_address() {
+        let (_d, paths, mut core, _hub, _fake) = start("accept");
+        assert!(matches!(
+            core.command(Request::AcceptCurrentAddress, CALLER, T0),
+            Response::Error {
+                code: ErrorCode::Rejected,
+                ..
+            }
+        ));
+        core.handle(CoreMsg::CheckDone(ok_obs()), T0);
+        assert_eq!(
+            core.command(Request::AcceptCurrentAddress, CALLER, T0),
+            Response::Ok
+        );
+        let saved = Config::load(&paths.config).unwrap();
+        assert_eq!(saved.ipv4.entries, vec!["198.51.100.7/32".parse().unwrap()]);
+        assert_eq!(core.phase(), &Phase::Disarmed, "конфиг стал настроенным");
+    }
+
+    #[test]
+    fn strict_toggle_syncs_boot_filters() {
+        let (_d, _p, mut core, _hub, _f, enf) =
+            start_with("strictboot", Some(r#"{ "observe_only": false }"#));
+        enf.clear();
+        assert_eq!(
+            core.command(Request::SetStrictMode { enabled: true }, CALLER, T0),
+            Response::Ok
+        );
+        assert!(enf.calls().contains(&"boot true".to_string()));
+        enf.clear();
+        assert_eq!(
+            core.command(Request::SetObserveOnly { enabled: true }, CALLER, T0),
+            Response::Ok
+        );
+        assert!(
+            enf.calls().contains(&"boot false".to_string()),
+            "в наблюдении блокировки при загрузке нет"
+        );
     }
 }

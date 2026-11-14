@@ -5,6 +5,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use nugget_net::notify::{NetSignal, NetWatcher};
 
 use crate::core::{Core, CoreMsg, now_ms};
+use crate::enforce::WinEnforcer;
 use crate::paths::DataPaths;
 use crate::probes::WinProbes;
 use crate::server::Server;
@@ -18,7 +19,12 @@ pub fn run(
     rx: Receiver<CoreMsg>,
 ) -> Result<(), String> {
     let probes = WinProbes::spawn(tx.clone()).map_err(|e| format!("поток проверок: {e}"))?;
-    let (mut core, hub) = Core::start(paths, Box::new(probes), now_ms());
+    let (mut core, hub) = Core::start(
+        paths,
+        Box::new(probes),
+        Box::new(WinEnforcer::new()),
+        now_ms(),
+    );
 
     // Сетевые события: обратные вызовы из пула потоков системы.
     let net_tx = tx.clone();

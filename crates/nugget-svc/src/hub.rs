@@ -71,6 +71,7 @@ mod tests {
             config_error: None,
             data_dir: Default::default(),
             notices: vec![],
+            close_request: None,
         }
     }
 

@@ -131,10 +131,62 @@ pub fn uninstall() -> Result<(), String> {
         .delete()
         .map_err(|e| format!("служба не удалена: {e}"))?;
     println!("Служба {SERVICE_NAME} удалена.");
+    let cfg = nugget_core::config::Config::load(&DataPaths::system_default().config).ok();
+    match crate::enforce::remove_everything(cfg.as_ref()) {
+        Ok(notes) => notes.iter().for_each(|n| println!("{n}")),
+        Err(e) => println!("Фильтры WFP не сняты: {e}. Запустите: nugget-svc emergency-unblock"),
+    }
     println!(
         "Данные оставлены: {} (удалите вручную, если не нужны).",
         DataPaths::system_default().dir.display()
     );
+    Ok(())
+}
+
+/// Аварийная разблокировка: работает без сети и без трея.
+/// Останавливает службу (иначе она снова поставит блокировку), снимает все фильтры
+/// утилиты, включает адаптеры из конфига и записывает паузу до ручного возобновления.
+pub fn emergency_unblock() -> Result<(), String> {
+    if let Ok(manager) = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
+        && let Ok(service) = manager.open_service(
+            SERVICE_NAME,
+            ServiceAccess::STOP | ServiceAccess::QUERY_STATUS,
+        )
+        && service
+            .query_status()
+            .is_ok_and(|s| s.current_state != ServiceState::Stopped)
+    {
+        println!("Останавливаю службу {SERVICE_NAME}…");
+        let _ = service.stop();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while Instant::now() < deadline
+            && service
+                .query_status()
+                .is_ok_and(|s| s.current_state != ServiceState::Stopped)
+        {
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+    let paths = DataPaths::system_default();
+    let cfg = nugget_core::config::Config::load(&paths.config).ok();
+    let notes = crate::enforce::remove_everything(cfg.as_ref())?;
+    notes.iter().for_each(|n| println!("{n}"));
+    let state = nugget_core::state::PersistentState {
+        pause: Some(nugget_core::state::PauseRecord {
+            until_unix_ms: None,
+        }),
+        ..Default::default()
+    };
+    match state.save(&paths.state) {
+        Ok(()) => println!("Состояние: срабатывание сброшено, защита на паузе до возобновления."),
+        Err(e) => println!(
+            "Состояние не записано ({e}): после запуска службы блокировка может вернуться."
+        ),
+    }
+    println!(
+        "Сеть разблокирована. Служба остановлена; при следующей загрузке Windows она запустится на паузе."
+    );
+    println!("Чтобы вернуть защиту: запустите службу и выберите «Возобновить защиту» в меню трея.");
     Ok(())
 }
 

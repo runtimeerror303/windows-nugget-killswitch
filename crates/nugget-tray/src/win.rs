@@ -12,8 +12,8 @@ use windows_sys::Win32::System::Com::{
 use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
 use windows_sys::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_YESNO,
-    MessageBoxW, SW_SHOWNORMAL,
+    IDNO, IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION, MB_ICONWARNING, MB_OK,
+    MB_SETFOREGROUND, MB_YESNO, MB_YESNOCANCEL, MessageBoxW, SW_SHOWNORMAL,
 };
 
 use crate::text::APP;
@@ -46,6 +46,22 @@ pub fn info_box(hwnd: HWND, text: &str) {
 
 pub fn ask_yes_no(hwnd: HWND, text: &str) -> bool {
     message(hwnd, text, MB_YESNO | MB_ICONWARNING) == IDYES
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    Yes,
+    No,
+    Cancel,
+}
+
+/// «Да / Нет / Отмена». Закрытие окна крестиком — «Отмена».
+pub fn ask_three(hwnd: HWND, text: &str) -> Answer {
+    match message(hwnd, text, MB_YESNOCANCEL | MB_ICONQUESTION) {
+        IDYES => Answer::Yes,
+        IDNO => Answer::No,
+        _ => Answer::Cancel,
+    }
 }
 
 fn message(hwnd: HWND, text: &str, flags: u32) -> i32 {

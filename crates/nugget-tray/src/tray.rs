@@ -57,6 +57,8 @@ const ID_JOURNAL: usize = 40;
 const ID_SETTINGS: usize = 41;
 const ID_AUTOSTART: usize = 42;
 const ID_EXIT: usize = 50;
+const ID_RECOVER: usize = 60;
+const ID_ACCEPT: usize = 61;
 const ID_INFO: usize = 90; // неактивные строки статуса
 
 enum Update {
@@ -71,6 +73,8 @@ struct App {
     status: Option<Status>,
     last_notice_id: Option<u64>,
     disconnect_reason: Option<String>,
+    /// Последняя обработанная просьба службы закрыть окна программ.
+    last_close_id: Option<u64>,
 }
 
 /// Что сделать после выбора пункта меню — вне заимствования состояния.
@@ -143,6 +147,7 @@ pub fn run(endpoint: Endpoint) -> Result<(), String> {
                 status: None,
                 last_notice_id: None,
                 disconnect_reason: None,
+                last_close_id: None,
             })
         });
         with_app(|app| app.add_icon());
@@ -263,6 +268,12 @@ impl App {
                         "Служба работает со значениями по умолчанию. Откройте «Настройки…»",
                         Level::Warning,
                     );
+                }
+                if let Some(req) = &status.close_request
+                    && self.last_close_id != Some(req.id)
+                {
+                    self.last_close_id = Some(req.id);
+                    crate::closewin::close_windows_of(&req.paths);
                 }
                 self.status = Some(*status);
                 self.refresh_icon();
@@ -412,17 +423,17 @@ impl App {
             if blocked {
                 append(
                     menu,
-                    MF_STRING | MF_GRAYED,
-                    ID_INFO,
-                    "Восстановить сеть… (мастер — этап 4)",
+                    MF_STRING,
+                    ID_RECOVER,
+                    "Восстановить сеть…",
                     Some(shield),
                 );
             }
             append(
                 menu,
-                MF_STRING | MF_GRAYED,
-                ID_INFO,
-                "Принять текущий IP как разрешённый… (этап 4)",
+                MF_STRING | enabled(connected && !blocked),
+                ID_ACCEPT,
+                "Принять текущий IP как разрешённый…",
                 Some(shield),
             );
             append(menu, MF_SEPARATOR, 0, "", None);
@@ -440,18 +451,29 @@ impl App {
                 "Настройки…",
                 Some(shield),
             );
-            let auto = if autostart::is_enabled() {
-                MF_CHECKED
+            if autostart::machine_wide() {
+                // Включено установщиком для всех пользователей — меняется только переустановкой.
+                append(
+                    menu,
+                    MF_STRING | MF_CHECKED | MF_GRAYED,
+                    ID_INFO,
+                    "Трей запускается при входе (для всех пользователей)",
+                    None,
+                );
             } else {
-                0
-            };
-            append(
-                menu,
-                MF_STRING | auto,
-                ID_AUTOSTART,
-                "Запускать трей при входе",
-                None,
-            );
+                let auto = if autostart::is_enabled() {
+                    MF_CHECKED
+                } else {
+                    0
+                };
+                append(
+                    menu,
+                    MF_STRING | auto,
+                    ID_AUTOSTART,
+                    "Запускать трей при входе",
+                    None,
+                );
+            }
             append(menu, MF_SEPARATOR, 0, "", None);
             append(
                 menu,
@@ -484,6 +506,8 @@ impl App {
             ID_SETTINGS => Effect::Admin(AdminCommand::Settings),
             ID_AUTOSTART => Effect::ToggleAutostart,
             ID_EXIT => Effect::Exit,
+            ID_RECOVER => Effect::Admin(AdminCommand::Recover),
+            ID_ACCEPT => Effect::Admin(AdminCommand::Accept),
             _ => Effect::None,
         }
     }

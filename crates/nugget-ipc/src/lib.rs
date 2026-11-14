@@ -67,6 +67,8 @@ pub enum Request {
     RecoveryDecision {
         decision: RecoveryDecision,
     },
+    /// Добавить последний наблюдаемый адрес контролируемых семейств в разрешённые.
+    AcceptCurrentAddress,
 }
 
 impl Request {
@@ -125,6 +127,15 @@ pub struct Status {
     pub data_dir: PathBuf,
     /// Последние уведомления с возрастающими номерами.
     pub notices: Vec<NumberedNotice>,
+    /// Просьба к треям мягко закрыть окна программ (служба из сессии 0 этого не может).
+    #[serde(default)]
+    pub close_request: Option<CloseRequest>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CloseRequest {
+    pub id: u64,
+    pub paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -219,6 +230,10 @@ mod tests {
                 id: 3,
                 notice: Notice::Armed,
             }],
+            close_request: Some(CloseRequest {
+                id: 1,
+                paths: vec![r"C:\Apps.exe".into()],
+            }),
         }
     }
 
@@ -306,6 +321,7 @@ mod tests {
             Request::RecoveryDecision {
                 decision: RecoveryDecision::StayBlocked,
             },
+            Request::AcceptCurrentAddress,
         ] {
             assert!(r.requires_admin(), "{r:?}");
         }

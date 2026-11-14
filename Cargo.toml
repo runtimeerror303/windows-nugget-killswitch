@@ -1,9 +1,13 @@
 [workspace]
 resolver = "3"
-# Этап 0: только платформенно-независимое ядро.
-# Следующие крейты (nugget-net, nugget-wfp, nugget-ipc, nugget-svc, nugget-tray)
-# добавляются на этапах 1–3 плана.
-members = ["crates/nugget-core"]
+# Этап 1: ядро, протокол канала, служба и трей.
+# nugget-net и nugget-wfp добавляются на этапах 2–3 плана.
+members = [
+    "crates/nugget-core",
+    "crates/nugget-ipc",
+    "crates/nugget-svc",
+    "crates/nugget-tray",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,8 +15,12 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
+nugget-core = { path = "crates/nugget-core" }
+nugget-ipc = { path = "crates/nugget-ipc" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+windows-service = "0.8"
+windows-sys = "0.59"
 
 [profile.release]
 lto = true

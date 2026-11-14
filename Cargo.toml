@@ -1,10 +1,10 @@
 [workspace]
 resolver = "3"
-# Этап 1: ядро, протокол канала, служба и трей.
-# nugget-net и nugget-wfp добавляются на этапах 2–3 плана.
+# nugget-wfp добавляется на этапе 3 плана.
 members = [
     "crates/nugget-core",
     "crates/nugget-ipc",
+    "crates/nugget-net",
     "crates/nugget-svc",
     "crates/nugget-tray",
 ]
@@ -17,6 +17,7 @@ publish = false
 [workspace.dependencies]
 nugget-core = { path = "crates/nugget-core" }
 nugget-ipc = { path = "crates/nugget-ipc" }
+nugget-net = { path = "crates/nugget-net" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 windows-service = "0.8"

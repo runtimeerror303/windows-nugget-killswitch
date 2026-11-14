@@ -31,23 +31,41 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn start(name: &str, hub: Arc<StatusHub>, core: Sender<CoreMsg>) -> std::io::Result<Self> {
-        let mut listener = PipeListener::bind(name)?;
+    /// `dev` — консольный запуск от имени пользователя (см. `PipeListener::bind_with`).
+    pub fn start(
+        name: &str,
+        dev: bool,
+        hub: Arc<StatusHub>,
+        core: Sender<CoreMsg>,
+    ) -> std::io::Result<Self> {
+        let mut listener = PipeListener::bind_with(name, dev)?;
         let stop = Arc::new(AtomicBool::new(false));
         let active = Arc::new(AtomicUsize::new(0));
         let stop2 = stop.clone();
         let acceptor = std::thread::Builder::new()
             .name("pipe-accept".into())
             .spawn(move || {
+                let mut last_error: Option<String> = None;
+                let mut backoff = Duration::from_millis(500);
                 loop {
                     let stream = match listener.accept() {
-                        Ok(s) => s,
+                        Ok(s) => {
+                            last_error = None;
+                            backoff = Duration::from_millis(500);
+                            s
+                        }
                         Err(e) => {
                             if stop2.load(Ordering::SeqCst) {
                                 break;
                             }
-                            let _ = core.send(CoreMsg::Note(format!("Ошибка канала: {e}")));
-                            std::thread::sleep(Duration::from_millis(500));
+                            // Одинаковую ошибку пишем в журнал один раз, паузу наращиваем.
+                            let text = e.to_string();
+                            if last_error.as_deref() != Some(text.as_str()) {
+                                let _ = core.send(CoreMsg::Note(format!("Ошибка канала: {text}")));
+                                last_error = Some(text);
+                            }
+                            std::thread::sleep(backoff);
+                            backoff = (backoff * 2).min(Duration::from_secs(30));
                             continue;
                         }
                     };
@@ -58,16 +76,17 @@ impl Server {
                         continue; // поток не создаём, соединение закрывается
                     }
                     active.fetch_add(1, Ordering::SeqCst);
-                    let (hub, core, active) = (hub.clone(), core.clone(), active.clone());
+                    let (hub2, core2, active2) = (hub.clone(), core.clone(), active.clone());
                     let spawned = std::thread::Builder::new()
                         .name("pipe-client".into())
                         .stack_size(128 * 1024)
                         .spawn(move || {
-                            serve(stream, &hub, &core);
-                            active.fetch_sub(1, Ordering::SeqCst);
+                            serve(stream, &hub2, &core2);
+                            active2.fetch_sub(1, Ordering::SeqCst);
                         });
                     if spawned.is_err() {
-                        // поток не создан — замыкание со счётчиком уничтожено вместе с ним
+                        // Поток не создан: соединение закрыто вместе с замыканием, счётчик возвращаем.
+                        active.fetch_sub(1, Ordering::SeqCst);
                     }
                 }
             })?;

@@ -1,0 +1,21 @@
+[package]
+name = "nugget-net"
+description = "Сетевые события, маршрут, службы VPN и проверка внешнего IP для Windows Nugget Killswitch"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+nugget-core.workspace = true
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+workspace = true
+features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinHttp",
+    "Win32_Networking_WinSock",
+    "Win32_System_Services",
+    "Win32_System_Threading",
+]

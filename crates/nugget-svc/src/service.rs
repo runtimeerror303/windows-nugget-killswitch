@@ -5,7 +5,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use windows_service::service::{
-    ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState, ServiceStatus, ServiceType,
+    PowerEventParam, ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState,
+    ServiceStatus, ServiceType,
 };
 use windows_service::service_control_handler::{self, ServiceControlHandlerResult};
 use windows_service::{define_windows_service, service_dispatcher};
@@ -34,6 +35,14 @@ fn run_service() -> windows_service::Result<()> {
             ServiceControlHandlerResult::NoError
         }
         ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
+        ServiceControl::PowerEvent(
+            PowerEventParam::ResumeAutomatic | PowerEventParam::ResumeSuspend,
+        ) => {
+            // После сна сеть могла смениться: оценить так же, как сетевое событие.
+            let _ = stop_tx.send(CoreMsg::PowerResumed);
+            ServiceControlHandlerResult::NoError
+        }
+        ServiceControl::PowerEvent(_) => ServiceControlHandlerResult::NoError,
         _ => ServiceControlHandlerResult::NotImplemented,
     };
     let status = service_control_handler::register(SERVICE_NAME, handler)?;
@@ -52,13 +61,16 @@ fn run_service() -> windows_service::Result<()> {
 
     report(
         ServiceState::Running,
-        ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
+        ServiceControlAccept::STOP
+            | ServiceControlAccept::SHUTDOWN
+            | ServiceControlAccept::POWER_EVENT,
         ServiceExitCode::Win32(0),
     )?;
 
     let result = crate::app::run(
         DataPaths::system_default(),
         nugget_ipc::DEFAULT_PIPE_NAME,
+        false,
         tx,
         rx,
     );

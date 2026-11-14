@@ -427,7 +427,8 @@ impl Config {
 
     pub fn load(path: &Path) -> Result<Config, LoadError> {
         let text = std::fs::read_to_string(path).map_err(LoadError::Io)?;
-        Config::from_json(&text)
+        // Некоторые редакторы (и PowerShell 5.1) сохраняют UTF-8 с меткой BOM.
+        Config::from_json(text.strip_prefix('\u{feff}').unwrap_or(&text))
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
@@ -461,6 +462,15 @@ mod tests {
     #[test]
     fn empty_json_gives_defaults() {
         assert_eq!(Config::from_json("{}").unwrap(), Config::default());
+    }
+
+    #[test]
+    fn load_accepts_utf8_bom() {
+        let p = std::env::temp_dir().join(format!("nugget-bom-{}.json", std::process::id()));
+        std::fs::write(&p, "\u{feff}{ \"observe_only\": false }").unwrap();
+        let c = Config::load(&p);
+        let _ = std::fs::remove_file(&p);
+        assert!(!c.unwrap().observe_only);
     }
 
     #[test]

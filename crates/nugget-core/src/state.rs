@@ -65,7 +65,9 @@ impl PersistentState {
         match std::fs::read(path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => StateLoad::Missing,
             Err(e) => StateLoad::Corrupt(format!("ошибка чтения: {e}")),
-            Ok(bytes) => match serde_json::from_slice::<PersistentState>(&bytes) {
+            Ok(bytes) => match serde_json::from_slice::<PersistentState>(
+                bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes),
+            ) {
                 Ok(s) if s.schema == STATE_SCHEMA => StateLoad::Loaded(s),
                 Ok(s) => StateLoad::Corrupt(format!("неизвестная версия схемы {}", s.schema)),
                 Err(e) => StateLoad::Corrupt(format!("ошибка разбора: {e}")),

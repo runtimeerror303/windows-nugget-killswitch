@@ -39,11 +39,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nugget-net"
+version = "0.1.0"
+dependencies = [
+ "nugget-core",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "nugget-svc"
 version = "0.1.0"
 dependencies = [
  "nugget-core",
  "nugget-ipc",
+ "nugget-net",
  "serde_json",
  "windows-service",
  "windows-sys 0.59.0",

@@ -17,6 +17,8 @@ mod app;
 #[cfg(windows)]
 mod install;
 #[cfg(windows)]
+mod probes;
+#[cfg(windows)]
 mod server;
 #[cfg(windows)]
 mod service;
@@ -81,7 +83,7 @@ fn console(args: &[String]) -> Result<(), String> {
     println!("Консольный режим. Канал: {pipe}");
     println!("Данные: {}", paths.dir.display());
     println!("Ctrl+C — выход.");
-    app::run(paths, &pipe, tx, rx)
+    app::run(paths, &pipe, true, tx, rx)
 }
 
 #[cfg(windows)]

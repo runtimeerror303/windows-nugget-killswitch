@@ -43,6 +43,10 @@ use windows_sys::Win32::System::Threading::{GetCurrentThread, OpenThreadToken};
 /// FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE.
 /// Без FILE_CREATE_PIPE_INSTANCE (0x4), который входит в GENERIC_WRITE.
 const PIPE_SDDL: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x120083;;;IU)";
+/// Отладочный режим (служба в консоли от имени пользователя): владелец канала
+/// получает полный доступ, иначе он не сможет создавать следующие экземпляры.
+/// В режиме службы владелец — SYSTEM, и эта запись не нужна.
+const PIPE_SDDL_DEV: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)(A;;0x120083;;;IU)";
 const BUFFER: u32 = 64 * 1024;
 const SYNCHRONIZE: u32 = 0x0010_0000;
 
@@ -177,9 +181,14 @@ unsafe impl Send for PipeListener {}
 impl PipeListener {
     /// Занимает имя канала. Ошибка, если имя уже занято другим процессом.
     pub fn bind(name: &str) -> io::Result<Self> {
+        Self::bind_with(name, false)
+    }
+
+    /// `dev` — отладочный запуск не от SYSTEM (см. [`PIPE_SDDL_DEV`]).
+    pub fn bind_with(name: &str, dev: bool) -> io::Result<Self> {
         let mut l = PipeListener {
             name: wide(name),
-            sd: SecurityDescriptor::from_sddl(PIPE_SDDL)?,
+            sd: SecurityDescriptor::from_sddl(if dev { PIPE_SDDL_DEV } else { PIPE_SDDL })?,
             pending: None,
         };
         l.pending = Some(l.create_instance(true)?);
@@ -354,6 +363,23 @@ mod tests {
         let name = unique_name("dup");
         let _first = PipeListener::bind(&name).unwrap();
         assert!(PipeListener::bind(&name).is_err());
+    }
+
+    #[test]
+    fn dev_listener_serves_concurrent_clients() {
+        let name = unique_name("dev");
+        let mut listener = PipeListener::bind_with(&name, true).unwrap();
+        let server = std::thread::spawn(move || {
+            let a = listener.accept().unwrap();
+            // Следующий экземпляр должен быть готов, пока первый клиент подключён.
+            assert!(listener.pending.is_some(), "следующий экземпляр не создан");
+            let b = listener.accept().unwrap();
+            (a, b)
+        });
+        let c1 = connect(&name, 2000).unwrap();
+        let c2 = connect(&name, 2000).unwrap();
+        let _ = server.join().unwrap();
+        drop((c1, c2));
     }
 
     #[test]

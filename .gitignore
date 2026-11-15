@@ -1,2 +1,6 @@
 /target
 *.tmp
+
+/vmtest/stage/
+/vmtest/vm.local.txt
+*.iso

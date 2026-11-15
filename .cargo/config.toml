@@ -1,0 +1,4 @@
+# Статическая CRT: exe не зависят от VCRUNTIME140.dll (Visual C++ Redistributable),
+# которого нет в чистой Windows. Без этого служба и трей не запускаются (0xC0000135).
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

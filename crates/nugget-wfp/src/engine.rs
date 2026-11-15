@@ -208,7 +208,9 @@ impl Engine {
                     continue;
                 }
                 match e.add(set, report.added as u16, spec, flags)? {
-                    Some(skip) => report.skipped.push(skip),
+                    // Одно приложение даёт фильтр на каждом уровне — сообщаем о нём один раз.
+                    Some(skip) if !report.skipped.contains(&skip) => report.skipped.push(skip),
+                    Some(_) => {}
                     None => report.added += 1,
                 }
             }

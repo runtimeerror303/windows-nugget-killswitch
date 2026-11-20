@@ -4,3 +4,4 @@
 /vmtest/stage/
 /vmtest/vm.local.txt
 *.iso
+/dist/

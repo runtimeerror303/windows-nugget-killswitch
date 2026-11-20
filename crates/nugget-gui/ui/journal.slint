@@ -1,0 +1,109 @@
+import { Theme, Tone, Icons, Icon, Button, Card, PageTitle, Body } from "@m3";
+
+export struct JournalView {
+    time: string,
+    title: string,
+    detail: string,
+    tone: int,
+}
+
+export component JournalPage inherits VerticalLayout {
+    in property <[JournalView]> entries;
+    callback open-folder();
+    callback refresh();
+
+    spacing: 16px;
+    alignment: start;
+
+    HorizontalLayout {
+        spacing: 8px;
+        PageTitle { text: "Журнал"; horizontal-stretch: 1; }
+        VerticalLayout {
+            alignment: center;
+            Button { text: "Обновить"; icon: Icons.refresh; kind: 3; clicked => { root.refresh(); } }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button { text: "Папка"; icon: Icons.folder; kind: 2; clicked => { root.open-folder(); } }
+        }
+    }
+    Body { text: "Смены состояния, срабатывания и действия службы — новые сверху. Обычные проверки не записываются."; }
+
+    if entries.length == 0: Card {
+        level: 1;
+        height: 120px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 8px;
+            HorizontalLayout { alignment: center; Icon { data: Icons.history; tint: Theme.outline; width: 32px; height: 32px; } }
+            Text {
+                text: "Записей пока нет";
+                horizontal-alignment: center;
+                color: Theme.on-surface-variant;
+                font-family: Theme.font-text;
+                font-size: 14px;
+            }
+        }
+    }
+
+    if entries.length > 0: Card {
+        level: 1;
+        VerticalLayout {
+            padding-top: 8px;
+            padding-bottom: 8px;
+            for e[i] in root.entries: Rectangle {
+                min-height: row.preferred-height;
+                row := HorizontalLayout {
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    padding-top: 12px;
+                    padding-bottom: 12px;
+                    spacing: 16px;
+                    VerticalLayout {
+                        alignment: start;
+                        padding-top: 4px;
+                        Rectangle {
+                            width: 12px;
+                            height: 12px;
+                            border-radius: e.tone == 3 ? 3px : 6px;
+                            background: Tone.accent(e.tone);
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 2px;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: e.title;
+                            color: Theme.on-surface;
+                            font-family: Theme.font-text;
+                            font-size: 14px;
+                            font-weight: 600;
+                            wrap: word-wrap;
+                        }
+                        if e.detail != "": Text {
+                            text: e.detail;
+                            color: Theme.on-surface-variant;
+                            font-family: Theme.font-text;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                    }
+                    Text {
+                        text: e.time;
+                        color: Theme.on-surface-variant;
+                        font-family: Theme.font-text;
+                        font-size: 12px;
+                        horizontal-alignment: right;
+                    }
+                }
+                if i > 0: Rectangle {
+                    y: 0;
+                    x: 48px;
+                    width: parent.width - 68px;
+                    height: 1px;
+                    background: Theme.outline-variant.with-alpha(0.5);
+                }
+            }
+        }
+    }
+}

@@ -6,12 +6,12 @@
 use std::ffi::OsStr;
 use std::ptr::null_mut;
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use nugget_core::machine::{Notice, Phase, RecoveryDecision};
+use nugget_core::machine::{Phase, RecoveryDecision};
 use nugget_ipc::{ErrorCode, Request, Response, Status};
 
-use crate::client::{Endpoint, exchange};
+use crate::client::{Endpoint, wait_recovery_check};
 use crate::text::address_text;
 use crate::win::{
     Answer, Launch, ask_three, ask_yes_no, error_box, info_box, quote, shell_execute,
@@ -229,41 +229,6 @@ fn finish(endpoint: &Endpoint, decision: RecoveryDecision) -> Result<(), String>
         );
     }
     Ok(())
-}
-
-/// Ждёт уведомление о проверке в режиме восстановления (новее `after_id`).
-fn wait_recovery_check(
-    endpoint: &Endpoint,
-    after_id: u64,
-    timeout: Duration,
-) -> Result<Option<(nugget_core::machine::CheckObservation, bool)>, String> {
-    let deadline = Instant::now() + timeout;
-    let mut stream = endpoint.connect(2000)?;
-    let mut seq = 0u64;
-    while Instant::now() < deadline {
-        let req = if seq == 0 {
-            Request::GetStatus
-        } else {
-            Request::WaitStatus { after_seq: seq }
-        };
-        match exchange(&mut stream, req)? {
-            Response::Status { status } => {
-                seq = status.seq;
-                for n in status.notices.iter().filter(|n| n.id > after_id) {
-                    if let Notice::RecoveryCheck {
-                        observation,
-                        acceptable,
-                    } = &n.notice
-                    {
-                        return Ok(Some((observation.clone(), *acceptable)));
-                    }
-                }
-            }
-            Response::Error { message, .. } => return Err(message),
-            Response::Ok => return Err("неожиданный ответ службы".into()),
-        }
-    }
-    Ok(None)
 }
 
 /// Открывает config.json в Блокноте (с повышенными правами) и после закрытия

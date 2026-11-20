@@ -1,0 +1,128 @@
+import { AboutSlint, Palette } from "std-widgets.slint";
+import { Theme, Icons, Icon, Button, ButtonGroup, Card, SwitchRow, Banner, SectionTitle, PageTitle, Body } from "@m3";
+
+export component SettingsPage inherits VerticalLayout {
+    in property <bool> allow-lan;
+    in property <bool> allow-radmin;
+    in property <bool> allow-dns;
+    in property <bool> editable;
+    in property <bool> elevated;
+    in property <string> version;
+    in property <string> service-version;
+    callback theme-changed(int);
+    callback set-allow(string, bool);
+    callback unlock();
+    callback open-config();
+    callback open-log-folder();
+
+    spacing: 16px;
+    alignment: start;
+
+    PageTitle { text: "Настройки"; }
+
+    Card {
+        level: 1;
+        VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+            HorizontalLayout {
+                spacing: 12px;
+                Icon { data: Icons.palette; tint: Theme.on-surface-variant; }
+                SectionTitle { text: "Тема"; vertical-alignment: center; }
+            }
+            ButtonGroup {
+                items: ["Как в системе", "Светлая", "Тёмная"];
+                selected: Theme.mode;
+                activated(i) => {
+                    Theme.mode = i;
+                    root.theme-changed(i);
+                }
+            }
+        }
+    }
+
+    Card {
+        level: 1;
+        VerticalLayout {
+            padding-top: 20px;
+            padding-bottom: 8px;
+            spacing: 4px;
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                spacing: 8px;
+                SectionTitle { text: "Что остаётся доступным при блокировке"; vertical-alignment: center; horizontal-stretch: 1; }
+                if !root.elevated: Button {
+                    text: "Изменить";
+                    icon: Icons.edit;
+                    kind: 3;
+                    shield: true;
+                    clicked => { root.unlock(); }
+                }
+            }
+            SwitchRow {
+                icon: Icons.lan;
+                title: "Локальная сеть";
+                supporting: "Принтеры, NAS и другие устройства дома или в офисе";
+                checked: root.allow-lan;
+                enabled: root.editable;
+                toggled(v) => { root.set-allow("lan", v); }
+            }
+            SwitchRow {
+                icon: Icons.vpn;
+                title: "Radmin VPN";
+                supporting: "Адаптер Radmin VPN";
+                checked: root.allow-radmin;
+                enabled: root.editable;
+                toggled(v) => { root.set-allow("radmin", v); }
+            }
+            SwitchRow {
+                icon: Icons.dns;
+                title: "DNS";
+                supporting: "Без него служба не проверит адрес при восстановлении и в строгом режиме";
+                checked: root.allow-dns;
+                enabled: root.editable;
+                toggled(v) => { root.set-allow("dns", v); }
+            }
+        }
+    }
+
+    Card {
+        level: 1;
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            SectionTitle { text: "Дополнительно"; }
+            Body { text: "Остальные параметры — источники проверки, разрешённые адреса, исключения — задаются в config.json. Описание — в INSTALL.md."; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Button { text: "Открыть config.json"; icon: Icons.open-in-new; kind: 2; shield: !root.elevated; clicked => { root.open-config(); } }
+                Button { text: "Папка журнала"; icon: Icons.folder; kind: 3; clicked => { root.open-log-folder(); } }
+            }
+        }
+    }
+
+    Card {
+        level: 1;
+        VerticalLayout {
+            padding: 20px;
+            spacing: 8px;
+            SectionTitle { text: "О программе"; }
+            Body {
+                text: "Nugget Killswitch " + root.version + (root.service-version != "" ? " · служба " + root.service-version : "") + "\nKill switch для Windows в связке с AmneziaVPN.";
+            }
+            HorizontalLayout {
+                alignment: start;
+                // Виджет следует системной теме (Palette), поэтому и подложка — из Palette.
+                Rectangle {
+                    border-radius: Theme.corner-l;
+                    background: Palette.background;
+                    width: 280px;
+                    height: about.min-height;
+                    about := AboutSlint { }
+                }
+            }
+        }
+    }
+}

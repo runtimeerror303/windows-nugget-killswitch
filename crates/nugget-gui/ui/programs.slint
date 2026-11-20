@@ -1,0 +1,233 @@
+import { Theme, Icons, Icon, Button, IconButton, ButtonGroup, Card, Banner, SectionTitle, PageTitle, Body } from "@m3";
+
+export struct ProgramView {
+    name: string,
+    path: string,
+    close: bool,
+    force: bool,
+}
+
+/// Фильтр-чип: при выборе появляется галочка, чип расширяется с пружиной.
+component FilterChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    height: 32px;
+    width: lay.preferred-width;
+    border-radius: t.pressed ? 6px : 8px;
+    animate border-radius { duration: 350ms; easing: cubic-bezier(0.42, 1.67, 0.21, 0.90); }
+    background: checked ? Theme.secondary-container : transparent;
+    border-width: checked ? 0px : 1px;
+    border-color: Theme.outline-variant;
+    animate background { duration: 200ms; }
+    accessible-role: checkbox;
+    accessible-label: text;
+    accessible-checked: checked;
+    accessible-action-default => { if (enabled) { toggled(!checked); } }
+    lay := HorizontalLayout {
+        padding-left: root.checked ? 8px : 12px;
+        padding-right: 12px;
+        spacing: 6px;
+        animate padding-left { duration: 350ms; easing: cubic-bezier(0.42, 1.67, 0.21, 0.90); }
+        if root.checked: VerticalLayout {
+            alignment: center;
+            Icon { data: Icons.check; tint: Theme.on-secondary-container; width: 16px; height: 16px; }
+        }
+        Text {
+            text: root.text;
+            vertical-alignment: center;
+            font-family: Theme.font-text;
+            font-size: 13px;
+            font-weight: 500;
+            color: !root.enabled ? Theme.on-surface.with-alpha(0.38) : root.checked ? Theme.on-secondary-container : Theme.on-surface-variant;
+        }
+    }
+    t := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.toggled(!root.checked); }
+    }
+}
+
+component ProgramRow inherits Rectangle {
+    in property <ProgramView> p;
+    in property <bool> editable;
+    callback remove();
+    callback set-close(bool);
+    callback set-force(bool);
+    border-radius: Theme.corner-l + 4px;
+    background: Theme.surface-container-low;
+    animate background { duration: 300ms; }
+    min-height: lay.preferred-height;
+
+    lay := HorizontalLayout {
+        padding: 16px;
+        spacing: 16px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 44px;
+                height: 44px;
+                border-radius: 14px;
+                background: root.p.close ? Theme.tertiary-container : Theme.secondary-container;
+                animate background { duration: 200ms; }
+                Icon {
+                    data: root.p.close ? Icons.close : Icons.app;
+                    tint: root.p.close ? Theme.on-tertiary-container : Theme.on-secondary-container;
+                    width: 20px;
+                    height: 20px;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.p.name;
+                color: Theme.on-surface;
+                font-family: Theme.font-text;
+                font-size: 15px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.p.path;
+                color: Theme.on-surface-variant;
+                font-family: Theme.font-text;
+                font-size: 12px;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                padding-top: 8px;
+                spacing: 8px;
+                alignment: start;
+                ButtonGroup {
+                    items: ["Закрыть", "Отрезать сеть"];
+                    selected: root.p.close ? 0 : 1;
+                    enabled: root.editable;
+                    item-height: 32px;
+                    activated(i) => { root.set-close(i == 0); }
+                }
+                if root.p.close: FilterChip {
+                    text: "Принудительно";
+                    checked: root.p.force;
+                    enabled: root.editable;
+                    toggled(v) => { root.set-force(v); }
+                }
+            }
+        }
+        if root.editable: VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: Icons.delete;
+                tooltip: "Убрать из списка";
+                clicked => { root.remove(); }
+            }
+        }
+    }
+}
+
+export component ProgramsPage inherits VerticalLayout {
+    in property <[ProgramView]> programs;
+    in property <int> on-disarm;
+    in property <bool> editable;
+    in property <bool> elevated;
+    in property <string> load-error;
+    callback add();
+    callback remove(int);
+    callback set-close(int, bool);
+    callback set-force(int, bool);
+    callback set-on-disarm(int);
+    callback unlock();
+    callback open-config();
+
+    spacing: 16px;
+    alignment: start;
+
+    PageTitle { text: "Программы"; }
+    Body {
+        text: "Интернет при срабатывании закрывается для всех. Этот список — чтобы выбранные программы не продолжили работу сразу после снятия блокировки.";
+    }
+
+    if load-error != "": Banner {
+        tone: 3;
+        title: "Настройки не прочитаны";
+        text: root.load-error;
+        HorizontalLayout {
+            alignment: start;
+            padding-top: 6px;
+            Button { text: "Открыть config.json"; kind: 2; shield: !root.elevated; clicked => { root.open-config(); } }
+        }
+    }
+
+    if !elevated && load-error == "": Banner {
+        tone: 4;
+        icon: Icons.shield;
+        text: "Список меняется с правами администратора.";
+        HorizontalLayout {
+            alignment: start;
+            padding-top: 6px;
+            Button { text: "Изменить"; icon: Icons.edit; kind: 0; shield: true; clicked => { root.unlock(); } }
+        }
+    }
+
+    for p[i] in programs: ProgramRow {
+        p: p;
+        editable: root.editable;
+        remove => { root.remove(i); }
+        set-close(v) => { root.set-close(i, v); }
+        set-force(v) => { root.set-force(i, v); }
+    }
+
+    if programs.length == 0: Card {
+        level: 1;
+        height: 120px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 8px;
+            HorizontalLayout { alignment: center; Icon { data: Icons.app; tint: Theme.outline; width: 32px; height: 32px; } }
+            Text {
+                text: "Список пуст";
+                horizontal-alignment: center;
+                color: Theme.on-surface-variant;
+                font-family: Theme.font-text;
+                font-size: 14px;
+            }
+        }
+    }
+
+    if editable: HorizontalLayout {
+        alignment: start;
+        Button {
+            text: "Добавить программу";
+            icon: Icons.add;
+            kind: 1;
+            button-height: 48px;
+            clicked => { root.add(); }
+        }
+    }
+
+    Rectangle { height: 8px; }
+
+    Card {
+        level: 1;
+        VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+            SectionTitle { text: "Когда VPN отключают штатно"; }
+            ButtonGroup {
+                items: ["Ничего", "Отрезать сеть", "Закрыть"];
+                selected: root.on-disarm;
+                enabled: root.editable;
+                activated(i) => { root.set-on-disarm(i); }
+            }
+            Body {
+                text: root.on-disarm == 0 ? "Программы работают как обычно."
+                    : root.on-disarm == 1 ? "Программам из списка отрезается сеть, пока VPN снова не подключат."
+                    : "Программы из списка закрываются.";
+            }
+        }
+    }
+}

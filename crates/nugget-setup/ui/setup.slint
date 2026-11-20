@@ -49,7 +49,7 @@ component Feature inherits HorizontalLayout {
 
 export component SetupWindow inherits Window {
     title: uninstall ? "Удаление Nugget Killswitch" : "Установка Nugget Killswitch";
-    icon: @image-url("../../../assets/app.png");
+    icon: @image-url("../../../assets/nugget.png");
     width: 600px;
     height: 680px;
     background: Theme.surface;
@@ -89,12 +89,17 @@ export component SetupWindow inherits Window {
             Rectangle {
                 width: 72px;
                 height: 72px;
-                if root.screen != 1: ShapeBadge {
+                // Стартовый экран — значок программы, итог — фигура M3 с галочкой или ошибкой.
+                if root.screen == 0: Image {
+                    source: @image-url("../../../assets/nugget.png");
+                    width: 72px;
+                    height: 72px;
+                }
+                if root.screen >= 2: ShapeBadge {
                     tone: root.badge-tone;
                     turn: root.screen;
                     size: 72px;
-                    icon: root.screen == 3 ? Icons.error : root.screen == 2 ? Icons.check
-                        : root.uninstall ? Icons.delete : Icons.shield-check;
+                    icon: root.screen == 3 ? Icons.error : Icons.check;
                 }
                 if root.screen == 1: LoadingIndicator { size: 72px; }
             }

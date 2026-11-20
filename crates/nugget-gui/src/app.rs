@@ -181,6 +181,7 @@ pub fn run(opts: Options, instance: win::Instance) -> Result<(), slint::Platform
     });
 
     ui.show()?;
+    win::set_window_icon(hwnd(&ui));
     apply_title_bar(&ui, ui.get_dark_mode());
     #[cfg(debug_assertions)]
     if let Some(dir) = snapshot_dir {

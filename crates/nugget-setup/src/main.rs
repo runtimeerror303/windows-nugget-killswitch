@@ -223,6 +223,7 @@ fn gui(args: &Args) -> Result<(), slint::PlatformError> {
     });
 
     ui.show()?;
+    sys::set_window_icon(hwnd(&ui));
     sys::style_title_bar(hwnd(&ui), ui.get_dark_mode());
     #[cfg(debug_assertions)]
     if let Some(dir) = std::env::var_os("NUGGET_SETUP_SNAPSHOT") {

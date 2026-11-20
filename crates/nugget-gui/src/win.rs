@@ -120,6 +120,30 @@ pub fn style_title_bar(hwnd: HWND, dark: bool, caption: (u8, u8, u8), text: (u8,
     }
 }
 
+/// Иконки окна (панель задач, Alt+Tab, заголовок) из ресурса exe — nugget.ico
+/// с отдельными кадрами под каждый размер, а не уменьшенная картинка.
+pub fn set_window_icon(hwnd: HWND) {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, SM_CXICON,
+        SM_CXSMICON, SendMessageW, WM_SETICON,
+    };
+    if hwnd.is_null() {
+        return;
+    }
+    unsafe {
+        let module = GetModuleHandleW(std::ptr::null());
+        for (kind, metric) in [(ICON_BIG, SM_CXICON), (ICON_SMALL, SM_CXSMICON)] {
+            let size = GetSystemMetrics(metric);
+            // ресурс иконки с номером 1 (см. .rc): MAKEINTRESOURCE(1)
+            let icon = LoadImageW(module, 1 as _, IMAGE_ICON, size, size, LR_DEFAULTCOLOR);
+            if !icon.is_null() {
+                SendMessageW(hwnd, WM_SETICON, kind as usize, icon as isize);
+            }
+        }
+    }
+}
+
 /// Диалог выбора exe. Модальный: прокачивает сообщения, вызывать без заимствований состояния.
 pub fn pick_exe(owner: HWND) -> Option<String> {
     let mut buf = vec![0u16; 1024];

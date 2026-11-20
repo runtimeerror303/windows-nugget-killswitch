@@ -2785,6 +2785,7 @@ dependencies = [
 name = "nugget-tray"
 version = "0.1.0"
 dependencies = [
+ "embed-resource",
  "nugget-core",
  "nugget-ipc",
  "windows-sys 0.59.0",

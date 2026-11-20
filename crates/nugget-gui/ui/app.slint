@@ -57,7 +57,7 @@ component MenuItem inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: "Nugget Killswitch";
-    icon: @image-url("../../../assets/app.png");
+    icon: @image-url("../../../assets/nugget.png");
     preferred-width: 960px;
     preferred-height: 640px;
     min-width: 760px;
@@ -137,7 +137,7 @@ export component AppWindow inherits Window {
                 HorizontalLayout {
                     alignment: center;
                     padding-bottom: 16px;
-                    Image { source: @image-url("../../../assets/app.png"); width: 40px; height: 40px; }
+                    Image { source: @image-url("../../../assets/nugget.png"); width: 40px; height: 40px; }
                 }
                 for item[i] in [
                     { icon: Icons.shield, label: "Состояние" },

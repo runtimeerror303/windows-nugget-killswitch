@@ -1,67 +1,44 @@
-"""Генерация иконки (assets/app.ico, assets/app.png) и фигур интерфейса (ui-kit/shapes.slint).
+"""Иконки (assets/nugget.ico, assets/nugget.png) и фигуры интерфейса (ui-kit/shapes.slint).
 
-Форма «cookie» из набора фигур Material 3 Expressive, внутри щит с галочкой.
+Исходник иконки — assets/icon.png. Из него вырезается непрозрачная часть,
+вписывается в квадрат с небольшим полем и сохраняется:
+- nugget.ico — все размеры для exe, панели задач, трея и ярлыков (16…256);
+- nugget.png — 256×256 для окна и установщика.
+
 Запуск: python scripts/make-icons.py (нужен Pillow).
 """
 import math
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
-S = 1024  # рисуем крупно и уменьшаем — так края сглажены
-TEAL = (0, 106, 106, 255)
-TEAL_LIGHT = (156, 241, 240, 255)
-WHITE = (255, 255, 255, 255)
+ASSETS = ROOT / "assets"
+ICO_SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
 
 
-def cookie(cx, cy, r, lobes=9, depth=0.075, steps=720):
-    pts = []
-    for i in range(steps):
-        t = 2 * math.pi * i / steps
-        rr = r * (1 - depth + depth * math.cos(lobes * t))
-        pts.append((cx + rr * math.cos(t - math.pi / 2), cy + rr * math.sin(t - math.pi / 2)))
-    return pts
-
-
-def shield(cx, cy, w, h, steps=200):
-    # острый верх по центру, бока плавно сходятся к острию внизу
-    top = cy - h / 2
-    pts = [(cx - w / 2, top + h * 0.14), (cx, top), (cx + w / 2, top + h * 0.14)]
-    for i in range(steps + 1):  # правая сторона к острию
-        t = i / steps
-        x = cx + w / 2 * (1 - t ** 1.6)
-        y = top + h * 0.14 + (h * 0.86) * (math.sin(t * math.pi / 2) ** 0.9)
-        pts.append((x, y))
-    for i in range(steps, -1, -1):  # левая сторона обратно
-        t = i / steps
-        x = cx - w / 2 * (1 - t ** 1.6)
-        y = top + h * 0.14 + (h * 0.86) * (math.sin(t * math.pi / 2) ** 0.9)
-        pts.append((x, y))
-    return pts
-
-
-def render(size):
-    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    d.polygon(cookie(S / 2, S / 2, S * 0.49), fill=TEAL)
-    d.polygon(shield(S / 2, S * 0.51, S * 0.46, S * 0.56), fill=WHITE)
-    # галочка цвета фона
-    w = S * 0.055
-    a, b, c = (S * 0.405, S * 0.515), (S * 0.475, S * 0.585), (S * 0.605, S * 0.445)
-    d.line([a, b, c], fill=TEAL, width=int(w), joint="curve")
-    for p in (a, c):
-        d.ellipse([p[0] - w / 2, p[1] - w / 2, p[0] + w / 2, p[1] + w / 2], fill=TEAL)
-    return img.resize((size, size), Image.LANCZOS)
+def square_source():
+    """Исходник, обрезанный по непрозрачной части и вписанный в квадрат."""
+    src = Image.open(ASSETS / "icon.png").convert("RGBA")
+    src = src.crop(src.getchannel("A").getbbox())
+    side = int(max(src.size) * 1.04)
+    sq = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    sq.paste(src, ((side - src.width) // 2, (side - src.height) // 2), src)
+    return sq
 
 
 def main():
-    big = render(256)
-    big.save(ROOT / "assets" / "app.png")
-    sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
-    big.save(ROOT / "assets" / "app.ico", sizes=[(s, s) for s in sizes])
-    print("assets/app.ico, assets/app.png")
-
+    sq = square_source()
+    frames = [sq.resize((n, n), Image.LANCZOS) for n in ICO_SIZES]
+    frames[-1].save(ASSETS / "nugget.png")
+    # Каждый размер уменьшается из исходника отдельно, а не из соседнего кадра.
+    frames[-1].save(
+        ASSETS / "nugget.ico",
+        format="ICO",
+        sizes=[f.size for f in frames],
+        append_images=frames[:-1],
+    )
+    print("assets/nugget.ico, assets/nugget.png")
 
 
 # --- Фигуры M3 Expressive для интерфейса (ui-kit/shapes.slint) ---

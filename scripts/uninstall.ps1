@@ -5,7 +5,7 @@
 .DESCRIPTION
     Запускать из PowerShell от имени администратора.
 
-    - закрывает трей и убирает его автозапуск;
+    - закрывает трей и окно, убирает автозапуск трея и ярлык в меню «Пуск»;
     - останавливает и удаляет службу, снимает все фильтры WFP утилиты
       и включает адаптеры, которые она отключала;
     - удаляет "%ProgramFiles%\NuggetKillswitch".
@@ -28,7 +28,8 @@ $Target = Join-Path $env:ProgramFiles 'NuggetKillswitch'
 $Data = Join-Path $env:ProgramData 'NuggetKillswitch'
 $svc = Join-Path $Target 'nugget-svc.exe'
 
-Get-Process nugget-tray -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process nugget-tray, nugget-gui -ErrorAction SilentlyContinue | Stop-Process -Force
+Remove-Item (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Nugget Killswitch.lnk') -ErrorAction SilentlyContinue
 Remove-ItemProperty -Path 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'NuggetKillswitchTray' -ErrorAction SilentlyContinue
 Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'NuggetKillswitchTray' -ErrorAction SilentlyContinue
 

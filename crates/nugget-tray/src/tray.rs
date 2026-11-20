@@ -16,17 +16,17 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_ERROR, NIIF_INFO, NIIF_WARNING,
-    NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_SELECT, NOTIFYICON_VERSION_4,
-    NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONUSERCLICK, NIN_SELECT,
+    NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CW_USEDEFAULT, ChangeWindowMessageFilterEx, CreatePopupMenu, CreateWindowExW,
     DefWindowProcW, DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMenuItemCount,
     GetMessageW, HMENU, MENUITEMINFOW, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
     MFT_RADIOCHECK, MIIM_BITMAP, MIIM_FTYPE, MSG, MSGFLT_ALLOW, PostMessageW, PostQuitMessage,
-    RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetMenuItemInfoW, TPM_NONOTIFY,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CONTEXTMENU,
-    WM_DESTROY, WM_NULL, WNDCLASSW,
+    RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetMenuDefaultItem,
+    SetMenuItemInfoW, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+    TranslateMessage, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_NULL, WNDCLASSW,
 };
 
 use crate::admin::{AdminCommand, launch_elevated};
@@ -60,6 +60,7 @@ const ID_EXIT: usize = 50;
 const ID_RECOVER: usize = 60;
 const ID_ACCEPT: usize = 61;
 const ID_INFO: usize = 90; // неактивные строки статуса
+const ID_OPEN: usize = 5;
 
 enum Update {
     Connected(Box<Status>),
@@ -80,6 +81,7 @@ struct App {
 /// Что сделать после выбора пункта меню — вне заимствования состояния.
 enum Effect {
     None,
+    OpenWindow,
     Admin(AdminCommand),
     CheckNow,
     OpenFolder(std::path::PathBuf),
@@ -173,8 +175,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     match msg {
         WM_TRAY => {
             let event = (lparam as u32) & 0xFFFF;
-            if event == WM_CONTEXTMENU || event == NIN_SELECT || event == NIN_KEYSELECT {
+            if event == WM_CONTEXTMENU {
                 show_menu(hwnd);
+            } else if event == NIN_SELECT || event == NIN_KEYSELECT {
+                // Щелчок по иконке открывает окно; без окна (старая установка) — меню.
+                if gui_exe().is_some() {
+                    run_effect(hwnd, Effect::OpenWindow);
+                } else {
+                    show_menu(hwnd);
+                }
+            } else if event == NIN_BALLOONUSERCLICK && gui_exe().is_some() {
+                run_effect(hwnd, Effect::OpenWindow);
             }
             0
         }
@@ -304,6 +315,12 @@ impl App {
             let shield = self.icons.shield;
             let connected = self.status.is_some();
             let enabled = |on: bool| if on { 0 } else { MF_GRAYED };
+
+            if gui_exe().is_some() {
+                append(menu, MF_STRING, ID_OPEN, "Открыть Nugget Killswitch", None);
+                SetMenuDefaultItem(menu, ID_OPEN as u32, 0);
+                append(menu, MF_SEPARATOR, 0, "", None);
+            }
 
             match &self.status {
                 None => {
@@ -488,6 +505,7 @@ impl App {
 
     fn command(&mut self, id: usize) -> Effect {
         match id {
+            ID_OPEN => Effect::OpenWindow,
             ID_CHECK => Effect::CheckNow,
             ID_PAUSE_15 => Effect::Admin(AdminCommand::Pause(Some(15))),
             ID_PAUSE_60 => Effect::Admin(AdminCommand::Pause(Some(60))),
@@ -589,6 +607,17 @@ fn run_effect(hwnd: HWND, effect: Effect) {
     let Some(endpoint) = endpoint else { return };
     match effect {
         Effect::None => {}
+        Effect::OpenWindow => {
+            let Some(exe) = gui_exe() else { return };
+            let params = if endpoint.dev {
+                format!("--pipe {}", crate::win::quote(&endpoint.pipe))
+            } else {
+                String::new()
+            };
+            if let Err(e) = shell_execute("open", exe.as_os_str(), &params, false) {
+                error_box(hwnd, &format!("Не удалось открыть окно: {e}"));
+            }
+        }
         Effect::Admin(cmd) => {
             if let Err(e) = launch_elevated(&endpoint, &cmd) {
                 error_box(
@@ -620,6 +649,14 @@ fn run_effect(hwnd: HWND, effect: Effect) {
             DestroyWindow(hwnd);
         },
     }
+}
+
+/// Окно `nugget-gui.exe` рядом с треем (ставится установщиком).
+fn gui_exe() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe()
+        .ok()?
+        .with_file_name("nugget-gui.exe");
+    exe.is_file().then_some(exe)
 }
 
 /// Поток подписки: подключение, затем длинный опрос статуса. При обрыве —

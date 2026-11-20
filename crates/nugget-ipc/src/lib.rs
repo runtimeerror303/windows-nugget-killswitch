@@ -19,7 +19,10 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 #[cfg(windows)]
+pub mod client;
+#[cfg(windows)]
 pub mod pipe;
+pub mod text;
 
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const DEFAULT_PIPE_NAME: &str = r"\\.\pipe\NuggetKillswitch";

@@ -1,0 +1,318 @@
+import { AboutSlint, Palette } from "std-widgets.slint";
+import { Theme, Tone, Icons, Icon, Button, Card, SwitchRow, ShapeBadge, LoadingIndicator, WavyProgressBar,
+    Banner, Body } from "@m3";
+
+export { Theme }
+
+/// Экран мастера: проявляется и сдвигается по горизонтали с пружиной (общая ось M3).
+component Screen inherits Rectangle {
+    in property <int> index;
+    in property <int> current;
+    property <length> shift: current == index ? 0px : current > index ? -40px : 40px;
+    animate shift { duration: 500ms; easing: cubic-bezier(0.38, 1.21, 0.22, 1.00); }
+    opacity: current == index ? 1 : 0;
+    animate opacity { duration: 220ms; easing: cubic-bezier(0.34, 0.80, 0.34, 1.00); }
+    visible: self.opacity > 0.01;
+    Rectangle {
+        x: root.shift;
+        width: root.width;
+        height: root.height;
+        VerticalLayout {
+            @children
+        }
+    }
+}
+
+component Feature inherits HorizontalLayout {
+    in property <string> icon;
+    in property <string> text;
+    spacing: 14px;
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 36px;
+            height: 36px;
+            border-radius: 12px;
+            background: Theme.secondary-container;
+            Icon { data: root.icon; tint: Theme.on-secondary-container; width: 20px; height: 20px; }
+        }
+    }
+    Text {
+        text: root.text;
+        vertical-alignment: center;
+        color: Theme.on-surface;
+        font-family: Theme.font-text;
+        font-size: 14px;
+        wrap: word-wrap;
+    }
+}
+
+export component SetupWindow inherits Window {
+    title: uninstall ? "Удаление Nugget Killswitch" : "Установка Nugget Killswitch";
+    icon: @image-url("../../../assets/app.png");
+    width: 600px;
+    height: 680px;
+    background: Theme.surface;
+    default-font-family: Theme.font-text;
+
+    in property <bool> uninstall;
+    in property <bool> update;
+    in property <string> version;
+    in property <string> install-dir;
+    /// 0 — начало, 1 — выполнение, 2 — готово, 3 — ошибка.
+    in property <int> screen: 0;
+    in property <float> progress;
+    in property <string> step;
+    in property <string> error;
+    in-out property <bool> desktop-shortcut: false;
+    in-out property <bool> launch-after: true;
+    in-out property <bool> purge: false;
+    out property <bool> dark-mode: Theme.dark;
+
+    callback begin();
+    callback finish(bool);
+    callback cancel();
+    callback dark-changed(bool);
+    changed dark-mode => { root.dark-changed(self.dark-mode); }
+
+    property <int> badge-tone: screen == 3 ? 3 : screen == 2 ? 1 : uninstall ? 2 : 1;
+
+    VerticalLayout {
+        padding: 32px;
+        padding-top: 36px;
+        spacing: 24px;
+
+        // --- шапка ---
+        HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 20px;
+            Rectangle {
+                width: 72px;
+                height: 72px;
+                if root.screen != 1: ShapeBadge {
+                    tone: root.badge-tone;
+                    turn: root.screen;
+                    size: 72px;
+                    icon: root.screen == 3 ? Icons.error : root.screen == 2 ? Icons.check
+                        : root.uninstall ? Icons.delete : Icons.shield-check;
+                }
+                if root.screen == 1: LoadingIndicator { size: 72px; }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                Text {
+                    text: root.screen == 2 ? (root.uninstall ? "Программа удалена" : "Готово")
+                        : root.screen == 3 ? "Не получилось"
+                        : root.screen == 1 ? (root.uninstall ? "Удаляю…" : root.update ? "Обновляю…" : "Устанавливаю…")
+                        : "Nugget Killswitch";
+                    color: Theme.on-surface;
+                    font-family: Theme.font-display;
+                    font-size: 32px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: root.screen == 0 && !root.uninstall ? "Kill switch для Windows в связке с AmneziaVPN · " + root.version
+                        : root.screen == 1 ? root.step
+                        : root.uninstall ? "Версия " + root.version : "Версия " + root.version;
+                    color: Theme.on-surface-variant;
+                    font-family: Theme.font-text;
+                    font-size: 14px;
+                    overflow: elide;
+                }
+            }
+        }
+
+        // --- содержимое ---
+        Rectangle {
+            vertical-stretch: 1;
+
+            // начало: установка
+            Screen {
+                index: 0;
+                current: root.uninstall ? -1 : root.screen;
+                VerticalLayout {
+                    spacing: 16px;
+                    alignment: start;
+                    Card {
+                        level: 1;
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 14px;
+                            Feature { icon: Icons.globe; text: "Следит за внешним IP, маршрутом и туннелем AmneziaVPN"; }
+                            Feature { icon: Icons.lock; text: "При утечке закрывает интернет через Windows Filtering Platform"; }
+                            Feature { icon: Icons.visibility; text: "Начинает в режиме наблюдения — сеть не блокируется, пока вы не включите защиту"; }
+                        }
+                    }
+                    Card {
+                        level: 1;
+                        VerticalLayout {
+                            padding-top: 4px;
+                            padding-bottom: 4px;
+                            SwitchRow {
+                                title: "Ярлык на рабочем столе";
+                                checked: root.desktop-shortcut;
+                                toggled(v) => { root.desktop-shortcut = v; }
+                            }
+                            SwitchRow {
+                                title: "Открыть программу после установки";
+                                checked: root.launch-after;
+                                toggled(v) => { root.launch-after = v; }
+                            }
+                        }
+                    }
+                    Body { text: "Папка: " + root.install-dir; font-size: 12px; }
+                }
+            }
+
+            // начало: удаление
+            Screen {
+                index: 0;
+                current: root.uninstall ? root.screen : -1;
+                VerticalLayout {
+                    spacing: 16px;
+                    alignment: start;
+                    Body {
+                        text: "Служба будет остановлена и удалена, все блокировки сети сняты, значок в трее закрыт.";
+                        font-size: 15px;
+                    }
+                    Card {
+                        level: 1;
+                        SwitchRow {
+                            icon: Icons.delete;
+                            title: "Удалить настройки и журнал";
+                            supporting: "Разрешённые адреса, список программ и журнал событий";
+                            checked: root.purge;
+                            toggled(v) => { root.purge = v; }
+                        }
+                    }
+                }
+            }
+
+            // выполнение
+            Screen {
+                index: 1;
+                current: root.screen;
+                Rectangle {
+                    WavyProgressBar {
+                        x: 0;
+                        y: parent.height / 2 - 48px;
+                        width: parent.width;
+                        progress: root.progress;
+                    }
+                    Body {
+                        x: 0;
+                        y: parent.height / 2 - 16px;
+                        width: parent.width;
+                        text: root.uninstall ? "Не выключайте компьютер." : "Служба запустится в режиме наблюдения.";
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+
+            // готово
+            Screen {
+                index: 2;
+                current: root.screen;
+                VerticalLayout {
+                    spacing: 16px;
+                    alignment: start;
+                    if !root.uninstall: Card {
+                        level: 1;
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 12px;
+                            Text {
+                                text: "Первые шаги";
+                                color: Theme.primary;
+                                font-family: Theme.font-text;
+                                font-size: 14px;
+                                font-weight: 700;
+                            }
+                            Feature { icon: Icons.vpn; text: "Подключите VPN в Amnezia"; }
+                            Feature { icon: Icons.check; text: "В окне программы нажмите «Принять текущий IP»"; }
+                            Feature { icon: Icons.shield; text: "Через несколько дней без ложных срабатываний включите режим «Защита»"; }
+                        }
+                    }
+                    if root.uninstall: Body {
+                        text: root.purge ? "Программа, настройки и журнал удалены. Сеть разблокирована."
+                            : "Программа удалена, сеть разблокирована. Настройки и журнал остались в %ProgramData%\\NuggetKillswitch.";
+                        font-size: 15px;
+                    }
+                }
+            }
+
+            // ошибка
+            Screen {
+                index: 3;
+                current: root.screen;
+                VerticalLayout {
+                    spacing: 16px;
+                    alignment: start;
+                    Banner {
+                        tone: 3;
+                        title: root.uninstall ? "Удаление не завершено" : "Установка не завершена";
+                        text: root.error;
+                    }
+                    Body {
+                        text: "Подробности — в %TEMP%\\NuggetKillswitch-setup.log. Если сеть заблокирована, выполните от администратора:\nnugget-svc.exe emergency-unblock";
+                        font-size: 13px;
+                    }
+                }
+            }
+        }
+
+        // --- кнопки ---
+        HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 8px;
+            // Условие лицензии Slint: виджет AboutSlint на стартовом экране приложения.
+            if root.screen == 0: Rectangle {
+                border-radius: Theme.corner-l;
+                background: Palette.background;
+                width: 200px;
+                height: about.min-height;
+                about := AboutSlint { }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout {
+                alignment: end;
+                HorizontalLayout {
+                    spacing: 8px;
+                    if root.screen == 0: Button {
+                        text: "Отмена";
+                        kind: 3;
+                        button-height: 48px;
+                        clicked => { root.cancel(); }
+                    }
+                    if root.screen == 0: Button {
+                        text: root.uninstall ? "Удалить" : root.update ? "Обновить" : "Установить";
+                        icon: root.uninstall ? Icons.delete : Icons.download;
+                        kind: root.uninstall ? 4 : 0;
+                        button-height: 48px;
+                        clicked => { root.begin(); }
+                    }
+                    if root.screen == 2 && !root.uninstall && root.launch-after: Button {
+                        text: "Закрыть";
+                        kind: 3;
+                        button-height: 48px;
+                        clicked => { root.finish(false); }
+                    }
+                    if root.screen == 2 && !root.uninstall && root.launch-after: Button {
+                        text: "Открыть Nugget Killswitch";
+                        icon: Icons.open-in-new;
+                        kind: 0;
+                        button-height: 48px;
+                        clicked => { root.finish(true); }
+                    }
+                    if root.screen == 3 || (root.screen == 2 && (root.uninstall || !root.launch-after)): Button {
+                        text: "Закрыть";
+                        kind: 0;
+                        button-height: 48px;
+                        clicked => { root.finish(false); }
+                    }
+                }
+            }
+        }
+    }
+}

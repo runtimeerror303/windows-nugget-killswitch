@@ -1,0 +1,405 @@
+import { Theme, Tone, Icons, Icon, Button, NavItem, Dialog, Snackbar, Banner, Body, WavyProgress, LoadingIndicator } from "@m3";
+import { StatusPage, StatusView } from "status.slint";
+import { ProgramsPage, ProgramView } from "programs.slint";
+import { JournalPage, JournalView } from "journal.slint";
+import { SettingsPage } from "settings.slint";
+
+export { Theme, StatusView, ProgramView, JournalView }
+
+/// Страница с прокруткой: при смене вкладки содержимое проявляется и «всплывает» с пружиной.
+component PageHost inherits Rectangle {
+    in property <bool> active;
+    property <length> offset: active ? 0px : 48px;
+    animate offset { duration: 500ms; easing: cubic-bezier(0.38, 1.21, 0.22, 1.00); }
+    opacity: active ? 1 : 0;
+    animate opacity { duration: 220ms; easing: cubic-bezier(0.34, 0.80, 0.34, 1.00); }
+    visible: self.opacity > 0.01;
+
+    fl := Flickable {
+        y: root.offset;
+        height: root.height;
+        content-height: content.preferred-height + 128px;
+        content := VerticalLayout {
+            x: max(32px, (fl.width - self.width) / 2);
+            y: 32px;
+            width: min(fl.width - 64px, 720px);
+            @children
+        }
+    }
+    // тонкий индикатор прокрутки
+    if fl.content-height > fl.height: Rectangle {
+        x: root.width - 8px;
+        width: 4px;
+        border-radius: 2px;
+        height: max(32px, fl.height * fl.height / fl.content-height);
+        y: root.offset + (fl.height - self.height) * (-fl.content-y / (fl.content-height - fl.height));
+        background: Theme.on-surface.with-alpha(0.25);
+    }
+}
+
+component MenuItem inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    height: 44px;
+    border-radius: 12px;
+    background: t.pressed ? Theme.on-surface.with-alpha(0.12) : t.has-hover ? Theme.on-surface.with-alpha(0.08) : transparent;
+    animate background { duration: 150ms; }
+    Text {
+        x: 16px;
+        text: root.text;
+        vertical-alignment: center;
+        color: Theme.on-surface;
+        font-family: Theme.font-text;
+        font-size: 14px;
+    }
+    t := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export component AppWindow inherits Window {
+    title: "Nugget Killswitch";
+    icon: @image-url("../../../assets/app.png");
+    preferred-width: 960px;
+    preferred-height: 640px;
+    min-width: 760px;
+    min-height: 520px;
+    background: Theme.surface;
+    default-font-family: Theme.font-text;
+
+    // --- данные из Rust ---
+    in property <StatusView> status;
+    in property <int> turn;
+    in property <bool> busy;
+    in property <bool> elevated;
+    in-out property <int> page: 0;
+    in property <[ProgramView]> programs;
+    in property <int> on-disarm;
+    in property <bool> allow-lan;
+    in property <bool> allow-radmin;
+    in property <bool> allow-dns: true;
+    in property <bool> config-editable;
+    in property <string> config-load-error;
+    in property <bool> config-dirty;
+    in property <bool> saving;
+    in property <[JournalView]> journal;
+    in property <string> version;
+    in property <string> service-version;
+    /// 0 — нет, 1 — принять адрес, 2 — восстановление сети.
+    in property <int> dialog;
+    in property <string> dialog-address;
+    /// Восстановление: 0 — пояснение, 1 — проверка, 2 — результат, 3 — нет результата, 4 — отправка решения.
+    in property <int> recover-step;
+    in property <string> recover-text;
+    in property <bool> recover-acceptable;
+    in property <string> snackbar-text;
+    in property <bool> snackbar-shown;
+    in property <bool> snackbar-error;
+    out property <bool> dark-mode: Theme.dark;
+
+    // --- действия ---
+    callback action(string);
+    callback page-changed(int);
+    callback dialog-dismiss();
+    callback accept-confirm();
+    callback recover-check();
+    callback recover-decide(int);
+    callback program-add();
+    callback program-remove(int);
+    callback program-set-close(int, bool);
+    callback program-set-force(int, bool);
+    callback set-on-disarm(int);
+    callback set-allow(string, bool);
+    callback config-save();
+    callback config-revert();
+    callback unlock(int);
+    callback open-config();
+    callback open-log-folder();
+    callback journal-refresh();
+    callback theme-changed(int);
+    callback dark-changed(bool);
+
+    changed dark-mode => { root.dark-changed(self.dark-mode); }
+
+    property <bool> pause-menu: false;
+    property <length> pause-x;
+    property <length> pause-y;
+
+    HorizontalLayout {
+        // --- навигационная панель ---
+        Rectangle {
+            width: 96px;
+            background: Theme.surface-container;
+            animate background { duration: 300ms; }
+            VerticalLayout {
+                padding-top: 20px;
+                padding-bottom: 16px;
+                spacing: 8px;
+                alignment: start;
+                HorizontalLayout {
+                    alignment: center;
+                    padding-bottom: 16px;
+                    Image { source: @image-url("../../../assets/app.png"); width: 40px; height: 40px; }
+                }
+                for item[i] in [
+                    { icon: Icons.shield, label: "Состояние" },
+                    { icon: Icons.list, label: "Программы" },
+                    { icon: Icons.history, label: "Журнал" },
+                    { icon: Icons.settings, label: "Настройки" },
+                ]: HorizontalLayout {
+                    alignment: center;
+                    NavItem {
+                        icon: item.icon;
+                        label: item.label;
+                        active: root.page == i;
+                        clicked => {
+                            root.page = i;
+                            root.page-changed(i);
+                        }
+                    }
+                }
+            }
+            if root.elevated: Rectangle {
+                y: parent.height - 72px;
+                x: (parent.width - 72px) / 2;
+                width: 72px;
+                height: 52px;
+                border-radius: 16px;
+                background: Theme.tertiary-container;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    HorizontalLayout { alignment: center; Icon { data: Icons.shield; tint: Theme.on-tertiary-container; width: 18px; height: 18px; } }
+                    Text {
+                        text: "Админ";
+                        horizontal-alignment: center;
+                        color: Theme.on-tertiary-container;
+                        font-family: Theme.font-text;
+                        font-size: 11px;
+                        font-weight: 600;
+                    }
+                }
+            }
+        }
+
+        // --- страницы ---
+        Rectangle {
+            PageHost {
+                active: root.page == 0;
+                StatusPage {
+                    s: root.status;
+                    turn: root.turn;
+                    busy: root.busy;
+                    elevated: root.elevated;
+                    action(a) => { root.action(a); }
+                    open-pause-menu(x, y) => {
+                        root.pause-x = x;
+                        root.pause-y = y;
+                        root.pause-menu = true;
+                    }
+                }
+            }
+            PageHost {
+                active: root.page == 1;
+                ProgramsPage {
+                    programs: root.programs;
+                    on-disarm: root.on-disarm;
+                    editable: root.config-editable;
+                    elevated: root.elevated;
+                    load-error: root.config-load-error;
+                    add => { root.program-add(); }
+                    remove(i) => { root.program-remove(i); }
+                    set-close(i, v) => { root.program-set-close(i, v); }
+                    set-force(i, v) => { root.program-set-force(i, v); }
+                    set-on-disarm(i) => { root.set-on-disarm(i); }
+                    unlock => { root.unlock(1); }
+                    open-config => { root.open-config(); }
+                }
+            }
+            PageHost {
+                active: root.page == 2;
+                JournalPage {
+                    entries: root.journal;
+                    open-folder => { root.open-log-folder(); }
+                    refresh => { root.journal-refresh(); }
+                }
+            }
+            PageHost {
+                active: root.page == 3;
+                SettingsPage {
+                    allow-lan: root.allow-lan;
+                    allow-radmin: root.allow-radmin;
+                    allow-dns: root.allow-dns;
+                    editable: root.config-editable;
+                    elevated: root.elevated;
+                    version: root.version;
+                    service-version: root.service-version;
+                    theme-changed(i) => { root.theme-changed(i); }
+                    set-allow(k, v) => { root.set-allow(k, v); }
+                    unlock => { root.unlock(3); }
+                    open-config => { root.open-config(); }
+                    open-log-folder => { root.open-log-folder(); }
+                }
+            }
+
+            // --- панель несохранённых изменений ---
+            save-bar := Rectangle {
+                property <bool> shown: root.config-dirty && (root.page == 1 || root.page == 3);
+                width: min(parent.width - 48px, 560px);
+                height: 64px;
+                x: (parent.width - self.width) / 2;
+                y: shown ? parent.height - self.height - 20px : parent.height + 20px;
+                animate y { duration: 500ms; easing: cubic-bezier(0.38, 1.21, 0.22, 1.00); }
+                border-radius: 32px;
+                background: Theme.inverse-surface;
+                drop-shadow-blur: 16px;
+                drop-shadow-offset-y: 6px;
+                drop-shadow-color: #00000040;
+                HorizontalLayout {
+                    padding-left: 24px;
+                    padding-right: 10px;
+                    spacing: 8px;
+                    Text {
+                        text: root.saving ? "Сохраняю…" : "Изменения не сохранены";
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        color: Theme.inverse-on-surface;
+                        font-family: Theme.font-text;
+                        font-size: 14px;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Button { text: "Отменить"; kind: 3; enabled: !root.saving; clicked => { root.config-revert(); } }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Button { text: "Сохранить"; icon: Icons.check; kind: 0; button-height: 44px; enabled: !root.saving; clicked => { root.config-save(); } }
+                    }
+                }
+            }
+
+            Snackbar {
+                text: root.snackbar-text;
+                shown: root.snackbar-shown;
+                is-error: root.snackbar-error;
+                x: (parent.width - self.width) / 2;
+                y: parent.height - self.height - (save-bar.shown ? 100px : 24px);
+                animate y { duration: 350ms; easing: cubic-bezier(0.42, 1.67, 0.21, 0.90); }
+            }
+        }
+    }
+
+    // --- меню паузы ---
+    if root.pause-menu: Rectangle {
+        TouchArea { clicked => { root.pause-menu = false; } }
+        menu := Rectangle {
+            property <bool> appeared: false;
+            init => { self.appeared = true; }
+            x: min(root.pause-x, root.width - self.width - 16px);
+            y: min(root.pause-y, root.height - self.height - 16px);
+            width: 220px;
+            height: items.preferred-height;
+            border-radius: 20px;
+            background: Theme.surface-container-high;
+            drop-shadow-blur: 16px;
+            drop-shadow-offset-y: 4px;
+            drop-shadow-color: #00000035;
+            transform-origin: { x: 0px, y: 0px };
+            transform-scale-y: self.appeared ? 1 : 0.5;
+            opacity: self.appeared ? 1 : 0;
+            animate transform-scale-y { duration: 350ms; easing: cubic-bezier(0.42, 1.67, 0.21, 0.90); }
+            animate opacity { duration: 150ms; }
+            TouchArea { }
+            items := VerticalLayout {
+                padding: 6px;
+                MenuItem { text: "15 минут"; clicked => { root.pause-menu = false; root.action("pause:15"); } }
+                MenuItem { text: "1 час"; clicked => { root.pause-menu = false; root.action("pause:60"); } }
+                MenuItem { text: "До возобновления"; clicked => { root.pause-menu = false; root.action("pause:inf"); } }
+            }
+        }
+    }
+
+    // --- диалог «принять адрес» ---
+    Dialog {
+        open: root.dialog == 1;
+        icon: Icons.shield-check;
+        title: "Добавить адрес в разрешённые?";
+        dismissed => { root.dialog-dismiss(); }
+        Text {
+            text: root.dialog-address;
+            horizontal-alignment: center;
+            color: Theme.primary;
+            font-family: Theme.font-display;
+            font-size: 22px;
+            font-weight: 600;
+            wrap: word-wrap;
+        }
+        Body { text: "Добавляйте только адрес, который вы видите при подключённом VPN."; horizontal-alignment: center; }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            Button { text: "Отмена"; kind: 3; clicked => { root.dialog-dismiss(); } }
+            Button { text: "Добавить"; kind: 0; clicked => { root.accept-confirm(); } }
+        }
+    }
+
+    // --- мастер восстановления ---
+    Dialog {
+        open: root.dialog == 2;
+        icon: Icons.power;
+        title: root.recover-step == 2 ? "Результат проверки" : root.recover-step == 3 ? "Нет результата" : "Восстановление сети";
+        dismissable: false;
+        if root.recover-step == 0: VerticalLayout {
+            spacing: 16px;
+            Body {
+                text: "Блокировка останется: в сеть смогут выходить только AmneziaVPN и служба Nugget Killswitch.\n\n1. Подключите VPN в Amnezia.\n2. Нажмите «Проверить» — служба узнает внешний адрес.";
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                Button { text: "Отмена"; kind: 3; clicked => { root.dialog-dismiss(); } }
+                Button { text: "Проверить"; icon: Icons.refresh; kind: 0; clicked => { root.recover-check(); } }
+            }
+        }
+        if root.recover-step == 1 || root.recover-step == 4: VerticalLayout {
+            spacing: 16px;
+            HorizontalLayout { alignment: center; LoadingIndicator { size: 48px; } }
+            Body {
+                text: root.recover-step == 1 ? "Проверяю внешний адрес…" : "Применяю решение…";
+                horizontal-alignment: center;
+            }
+            WavyProgress { }
+        }
+        if root.recover-step == 2: VerticalLayout {
+            spacing: 16px;
+            Text {
+                text: root.recover-text;
+                horizontal-alignment: center;
+                color: Theme.on-surface;
+                font-family: Theme.font-display;
+                font-size: 20px;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            Banner {
+                tone: root.recover-acceptable ? 1 : 3;
+                icon: root.recover-acceptable ? Icons.shield-check : Icons.error;
+                text: root.recover-acceptable ? "Адрес входит в разрешённые." : "Адрес НЕ входит в разрешённые. Убедитесь, что VPN подключён.";
+            }
+            VerticalLayout {
+                spacing: 8px;
+                Button { text: "Снять блокировку"; kind: root.recover-acceptable ? 0 : 4; horizontal-stretch: 1; clicked => { root.recover-decide(0); } }
+                Button { text: "Добавить адрес и снять блокировку"; kind: 1; horizontal-stretch: 1; clicked => { root.recover-decide(1); } }
+                Button { text: "Оставить сеть заблокированной"; kind: 3; horizontal-stretch: 1; clicked => { root.recover-decide(2); } }
+            }
+        }
+        if root.recover-step == 3: VerticalLayout {
+            spacing: 16px;
+            Body { text: "Служба не получила результат проверки за минуту. Проверьте, подключён ли VPN."; }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                Button { text: "Оставить блокировку"; kind: 3; clicked => { root.recover-decide(2); } }
+                Button { text: "Повторить"; icon: Icons.refresh; kind: 0; clicked => { root.recover-check(); } }
+            }
+        }
+    }
+}

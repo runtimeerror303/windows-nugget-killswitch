@@ -1,0 +1,637 @@
+// Компоненты Material 3 Expressive.
+//
+// Движение (кривые из спецификации M3 Expressive):
+//   пространственные (размер, положение, форма) — с перелётом, как у пружины:
+//     быстрые  350 мс cubic-bezier(0.42, 1.67, 0.21, 0.90)
+//     обычные  500 мс cubic-bezier(0.38, 1.21, 0.22, 1.00)
+//     медленные 650 мс cubic-bezier(0.39, 1.29, 0.35, 0.98)
+//   эффекты (цвет, прозрачность) — без перелёта:
+//     быстрые  150 мс cubic-bezier(0.31, 0.94, 0.34, 1.00)
+//     обычные  200 мс cubic-bezier(0.34, 0.80, 0.34, 1.00)
+//     медленные 300 мс cubic-bezier(0.34, 0.88, 0.34, 1.00)
+
+import { Theme, Tone } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Shapes } from "shapes.slint";
+
+export component Icon inherits Rectangle {
+    in property <string> data;
+    in property <color> tint: Theme.on-surface;
+    width: 24px;
+    height: 24px;
+    Path {
+        width: 100%;
+        height: 100%;
+        commands: root.data;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: root.tint;
+        stroke-width: 0;
+    }
+}
+
+/// Кнопка. kind: 0 — заливка, 1 — тональная, 2 — контурная, 3 — текстовая, 4 — опасное действие.
+/// При нажатии углы «сжимаются» — так M3 Expressive показывает отклик формой.
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <int> kind: 0;
+    in property <bool> enabled: true;
+    /// Значок щита: действие потребует прав администратора.
+    in property <bool> shield: false;
+    in property <length> button-height: 40px;
+    callback clicked();
+
+    property <color> base-bg: kind == 0 ? Theme.primary : kind == 1 ? Theme.secondary-container : kind == 4 ? Theme.error : transparent;
+    property <color> base-fg: kind == 0 ? Theme.on-primary : kind == 1 ? Theme.on-secondary-container : kind == 4 ? Theme.on-error : Theme.primary;
+    property <color> fg: enabled ? base-fg : Theme.on-surface.with-alpha(0.38);
+
+    min-height: button-height;
+    max-height: button-height;
+    min-width: lay.min-width;
+    horizontal-stretch: 0;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-action-default => { if (enabled) { clicked(); } }
+
+    shape := Rectangle {
+        border-radius: touch.pressed ? root.height * 0.22 : root.height / 2;
+        animate border-radius { duration: 350ms; easing: cubic-bezier(0.42, 1.67, 0.21, 0.90); }
+        background: !enabled ? (kind < 2 || kind == 4 ? Theme.on-surface.with-alpha(0.12) : transparent) : base-bg;
+        animate background { duration: 200ms; easing: cubic-bezier(0.34, 0.80, 0.34, 1.00); }
+        border-width: kind == 2 ? 1px : 0px;
+        border-color: enabled ? Theme.outline-variant : Theme.on-surface.with-alpha(0.12);
+        Rectangle {
+            border-radius: parent.border-radius;
+            background: root.fg;
+            opacity: !enabled ? 0 : touch.pressed ? 0.12 : touch.has-hover ? 0.08 : 0;
+            animate opacity { duration: 150ms; easing: cubic-bezier(0.31, 0.94, 0.34, 1.00); }
+        }
+        lay := HorizontalLayout {
+            padding-left: icon != "" ? 16px : 24px;
+            padding-right: 24px;
+            spacing: 8px;
+            alignment: center;
+            if icon != "": VerticalLayout {
+                alignment: center;
+                Icon { data: root.icon; tint: root.fg; width: 18px; height: 18px; }
+            }
+            Text {
+                text: root.text;
+                color: root.fg;
+                font-family: Theme.font-text;
+                font-size: 14px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            if shield: VerticalLayout {
+                alignment: center;
+                Icon { data: Icons.shield; tint: root.fg.with-alpha(0.7); width: 14px; height: 14px; }
+            }
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// Круглая кнопка-значок. При нажатии превращается в скруглённый квадрат.
+export component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <bool> tonal: false;
+    in property <bool> enabled: true;
+    in property <string> tooltip;
+    in property <color> tint: tonal ? Theme.on-secondary-container : Theme.on-surface-variant;
+    callback clicked();
+    width: 40px;
+    height: 40px;
+    accessible-role: button;
+    accessible-label: tooltip;
+    accessible-action-default => { if (enabled) { clicked(); } }
+    Rectangle {
+        border-radius: touch.pressed ? 10px : root.height / 2;
+        animate border-radius { duration: 350ms; easing: cubic-bezier(0.42, 1.67, 0.21, 0.90); }
+        background: tonal ? Theme.secondary-container : transparent;
+        Rectangle {
+            border-radius: parent.border-radius;
+            background: root.tint;
+            opacity: touch.pressed ? 0.12 : touch.has-hover ? 0.08 : 0;
+            animate opacity { duration: 150ms; }
+        }
+        Icon {
+            data: root.icon;
+            tint: root.enabled ? root.tint : Theme.on-surface.with-alpha(0.38);
+            width: 20px;
+            height: 20px;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// Группа соединённых кнопок (M3 Expressive connected button group).
+/// Внешние углы полностью скруглены, внутренние — слегка; выбранная кнопка
+/// становится «таблеткой» с пружинистым переходом.
+export component ButtonGroup inherits Rectangle {
+    in property <[string]> items;
+    in property <int> selected: -1;
+    in property <bool> enabled: true;
+    in property <length> item-height: 44px;
+    callback activated(int);
+    height: item-height;
+    min-width: row.min-width;
+
+    row := HorizontalLayout {
+        spacing: 2px;
+        for item[i] in root.items: Rectangle {
+            property <bool> sel: i == root.selected;
+            property <length> full: self.height / 2;
+            property <length> inner: sel ? self.height / 2 : (t.pressed ? 4px : 8px);
+            horizontal-stretch: 1;
+            min-width: label.preferred-width + 40px;
+            border-top-left-radius: i == 0 ? full : inner;
+            border-bottom-left-radius: i == 0 ? full : inner;
+            border-top-right-radius: i == root.items.length - 1 ? full : inner;
+            border-bottom-right-radius: i == root.items.length - 1 ? full : inner;
+            animate border-top-left-radius, border-bottom-left-radius, border-top-right-radius, border-bottom-right-radius {
+                duration: 500ms; easing: cubic-bezier(0.38, 1.21, 0.22, 1.00);
+            }
+            background: !root.enabled ? Theme.on-surface.with-alpha(sel ? 0.16 : 0.08) : sel ? Theme.primary : Theme.surface-container-highest;
+            animate background { duration: 200ms; easing: cubic-bezier(0.34, 0.80, 0.34, 1.00); }
+            accessible-role: button;
+            accessible-label: item;
+            accessible-checked: sel;
+            accessible-action-default => { if (root.enabled && !sel) { root.activated(i); } }
+            Rectangle {
+                border-top-left-radius: parent.border-top-left-radius;
+                border-bottom-left-radius: parent.border-bottom-left-radius;
+                border-top-right-radius: parent.border-top-right-radius;
+                border-bottom-right-radius: parent.border-bottom-right-radius;
+                background: sel ? Theme.on-primary : Theme.on-surface;
+                opacity: !root.enabled ? 0 : t.pressed ? 0.12 : t.has-hover ? 0.08 : 0;
+                animate opacity { duration: 150ms; }
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 6px;
+                if sel: VerticalLayout {
+                    alignment: center;
+                    Icon { data: Icons.check; tint: root.enabled ? Theme.on-primary : Theme.on-surface.with-alpha(0.38); width: 18px; height: 18px; }
+                }
+                label := Text {
+                    text: item;
+                    vertical-alignment: center;
+                    font-family: Theme.font-text;
+                    font-size: 14px;
+                    font-weight: 600;
+                    color: !root.enabled ? Theme.on-surface.with-alpha(0.38) : sel ? Theme.on-primary : Theme.on-surface;
+                }
+            }
+            t := TouchArea {
+                enabled: root.enabled;
+                mouse-cursor: pointer;
+                clicked => {
+                    if (!sel) { root.activated(i); }
+                }
+            }
+        }
+    }
+}
+
+/// Переключатель M3: бегунок растёт при включении и при нажатии.
+export component Switch inherits Rectangle {
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    width: 52px;
+    height: 32px;
+    accessible-role: switch;
+    accessible-checked: checked;
+    accessible-enabled: enabled;
+    accessible-action-default => { if (enabled) { toggled(!checked); } }
+    property <length> thumb: t.pressed ? 28px : checked ? 24px : 16px;
+
+    Rectangle {
+        border-radius: self.height / 2;
+        background: !enabled ? Theme.on-surface.with-alpha(0.12) : checked ? Theme.primary : Theme.surface-container-highest;
+        animate background { duration: 200ms; easing: cubic-bezier(0.34, 0.80, 0.34, 1.00); }
+        border-width: checked ? 0px : 2px;
+        border-color: enabled ? Theme.outline : Theme.on-surface.with-alpha(0.12);
+        knob := Rectangle {
+            width: root.thumb;
+            height: root.thumb;
+            border-radius: self.width / 2;
+            x: (root.checked ? parent.width - 16px : 16px) - root.thumb / 2;
+            y: (parent.height - self.height) / 2;
+            animate x, width, height { duration: 350ms; easing: cubic-bezier(0.42, 1.67, 0.21, 0.90); }
+            background: !root.enabled ? Theme.on-surface.with-alpha(0.38) : root.checked ? Theme.on-primary : Theme.outline;
+            animate background { duration: 200ms; }
+            Icon {
+                data: Icons.check;
+                tint: Theme.primary;
+                width: 16px;
+                height: 16px;
+                opacity: root.checked ? 1 : 0;
+                animate opacity { duration: 150ms; }
+            }
+        }
+    }
+    t := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.toggled(!root.checked); }
+    }
+}
+
+/// Карточка-поверхность.
+export component Card inherits Rectangle {
+    in property <int> level: 1;
+    border-radius: Theme.corner-xl;
+    background: level == 0 ? Theme.surface-container-lowest : level == 1 ? Theme.surface-container-low : level == 2 ? Theme.surface-container : Theme.surface-container-high;
+    animate background { duration: 300ms; easing: cubic-bezier(0.34, 0.88, 0.34, 1.00); }
+}
+
+/// Строка настройки: значок, заголовок, пояснение и переключатель.
+export component SwitchRow inherits Rectangle {
+    in property <string> icon;
+    in property <string> title;
+    in property <string> supporting;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    min-height: 64px;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 16px;
+        if icon != "": VerticalLayout {
+            alignment: center;
+            Icon { data: root.icon; tint: Theme.on-surface-variant; }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.title;
+                color: Theme.on-surface;
+                font-family: Theme.font-text;
+                font-size: 15px;
+                font-weight: 500;
+                wrap: word-wrap;
+            }
+            if supporting != "": Text {
+                text: root.supporting;
+                color: Theme.on-surface-variant;
+                font-family: Theme.font-text;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Switch {
+                checked: root.checked;
+                enabled: root.enabled;
+                toggled(v) => { root.toggled(v); }
+            }
+        }
+    }
+}
+
+/// Пункт навигационной панели: индикатор-«таблетка» раскрывается из центра с пружиной.
+export component NavItem inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+    width: 80px;
+    height: 64px;
+    accessible-role: tab;
+    accessible-label: label;
+    accessible-checked: active;
+    accessible-action-default => { clicked(); }
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 4px;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 56px;
+                height: 32px;
+                pill := Rectangle {
+                    width: root.active ? 56px : (t.has-hover ? 40px : 0px);
+                    height: 32px;
+                    x: (parent.width - self.width) / 2;
+                    border-radius: 16px;
+                    background: root.active ? Theme.secondary-container : Theme.on-surface.with-alpha(0.08);
+                    animate width { duration: 500ms; easing: cubic-bezier(0.38, 1.21, 0.22, 1.00); }
+                    animate background { duration: 200ms; }
+                }
+                Icon {
+                    data: root.icon;
+                    tint: root.active ? Theme.on-secondary-container : Theme.on-surface-variant;
+                    transform-scale: t.pressed ? 0.88 : 1;
+                    animate transform-scale { duration: 350ms; easing: cubic-bezier(0.42, 1.67, 0.21, 0.90); }
+                }
+            }
+        }
+        Text {
+            text: root.label;
+            horizontal-alignment: center;
+            font-family: Theme.font-text;
+            font-size: 12px;
+            font-weight: root.active ? 700 : 500;
+            color: root.active ? Theme.on-surface : Theme.on-surface-variant;
+        }
+    }
+    t := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// Фигура-значок состояния. Смена тона — поворот с перелётом и смена формы:
+/// защищено — «печенье», тревога — «вспышка», внимание — «клевер», прочее — круг.
+export component ShapeBadge inherits Rectangle {
+    in property <int> tone;
+    in property <string> icon;
+    in property <length> size: 72px;
+    width: size;
+    height: size;
+    property <color> fill: Tone.accent(tone);
+
+    // Каждая смена состояния поворачивает фигуру на 1/8 оборота с пружинистым перелётом.
+    in property <int> turn: 0;
+    Rectangle {
+        transform-rotation: root.turn * 45deg;
+        animate transform-rotation { duration: 650ms; easing: cubic-bezier(0.39, 1.29, 0.35, 0.98); }
+        for s[i] in [Shapes.soft-circle, Shapes.cookie9, Shapes.clover4, Shapes.burst12]: Path {
+            property <bool> on: (i == 1 && root.tone == 1) || (i == 2 && (root.tone == 2 || root.tone == 4)) || (i == 3 && root.tone == 3) || (i == 0 && root.tone == 0);
+            width: 100%;
+            height: 100%;
+            commands: s;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            fill: root.fill;
+            stroke-width: 0;
+            opacity: on ? 1 : 0;
+            transform-scale: on ? 1 : 0.6;
+            animate opacity { duration: 200ms; easing: cubic-bezier(0.34, 0.80, 0.34, 1.00); }
+            animate transform-scale { duration: 500ms; easing: cubic-bezier(0.38, 1.21, 0.22, 1.00); }
+        }
+    }
+    Icon {
+        data: root.icon;
+        tint: Tone.on-accent(root.tone);
+        width: root.size * 0.44;
+        height: root.size * 0.44;
+    }
+}
+
+/// Неопределённый индикатор загрузки M3 Expressive: вращающаяся фигура, «дышащая» масштабом.
+/// Используйте через `if`: пока индикатор существует, окно перерисовывается каждый кадр.
+export component LoadingIndicator inherits Rectangle {
+    in property <length> size: 40px;
+    in property <color> tint: Theme.primary;
+    width: size;
+    height: size;
+    property <float> t: animation-tick() / 1ms;
+    Path {
+        width: 100%;
+        height: 100%;
+        commands: Shapes.cookie9;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: root.tint;
+        stroke-width: 0;
+        transform-rotation: mod(root.t * 0.25, 360) * 1deg;
+        transform-scale: 0.86 + 0.14 * sin(mod(root.t * 0.36, 360) * 1deg);
+    }
+}
+
+/// Волнистый линейный индикатор прогресса (M3 Expressive). Тоже только через `if`.
+export component WavyProgress inherits Rectangle {
+    in property <color> tint: Theme.primary;
+    height: 12px;
+    clip: true;
+    property <float> t: animation-tick() / 1ms;
+    Path {
+        x: -mod(root.t * 0.06, 40) * 1px;
+        y: 0;
+        width: 480px;
+        height: 12px;
+        commands: Shapes.wave;
+        viewbox-width: 480;
+        viewbox-height: 12;
+        fit: preserve;
+        fill: transparent;
+        stroke: root.tint;
+        stroke-width: 4px;
+        stroke-line-cap: round;
+    }
+}
+
+/// Плашка с сообщением внутри страницы.
+export component Banner inherits Rectangle {
+    in property <int> tone: 3;
+    in property <string> icon: Icons.error;
+    in property <string> title;
+    in property <string> text;
+    border-radius: Theme.corner-l + 4px;
+    background: Tone.container(tone);
+    animate background { duration: 300ms; }
+    HorizontalLayout {
+        padding: 16px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: start;
+            Icon { data: root.icon; tint: Tone.on-container(root.tone); }
+        }
+        VerticalLayout {
+            spacing: 4px;
+            if title != "": Text {
+                text: root.title;
+                color: Tone.on-container(root.tone);
+                font-family: Theme.font-text;
+                font-size: 15px;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.text;
+                color: Tone.on-container(root.tone);
+                font-family: Theme.font-text;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            @children
+        }
+    }
+}
+
+/// Модальный диалог: затемнение плавно проявляется, карточка «вырастает» с пружиной.
+export component Dialog inherits Rectangle {
+    in property <bool> open;
+    in property <string> icon;
+    in property <string> title;
+    in property <bool> dismissable: true;
+    callback dismissed();
+    visible: scrim.opacity > 0.001;
+
+    scrim := Rectangle {
+        background: Theme.scrim;
+        opacity: root.open ? 0.4 : 0;
+        animate opacity { duration: 300ms; easing: cubic-bezier(0.34, 0.88, 0.34, 1.00); }
+    }
+    TouchArea {
+        enabled: root.open;
+        clicked => {
+            if (root.dismissable) { root.dismissed(); }
+        }
+    }
+    card := Rectangle {
+        width: min(root.width - 48px, 460px);
+        height: lay.preferred-height;
+        border-radius: Theme.corner-xl;
+        background: Theme.surface-container-high;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: #00000040;
+        opacity: root.open ? 1 : 0;
+        transform-scale: root.open ? 1 : 0.86;
+        animate opacity { duration: 200ms; easing: cubic-bezier(0.34, 0.80, 0.34, 1.00); }
+        animate transform-scale { duration: 500ms; easing: cubic-bezier(0.38, 1.21, 0.22, 1.00); }
+        // поглощает щелчки, чтобы они не закрывали диалог
+        TouchArea { }
+        lay := VerticalLayout {
+            padding: 24px;
+            spacing: 16px;
+            if root.icon != "": HorizontalLayout {
+                alignment: center;
+                Icon { data: root.icon; tint: Theme.secondary; }
+            }
+            Text {
+                text: root.title;
+                horizontal-alignment: root.icon != "" ? center : left;
+                color: Theme.on-surface;
+                font-family: Theme.font-display;
+                font-size: 24px;
+                wrap: word-wrap;
+            }
+            @children
+        }
+    }
+}
+
+/// Всплывающее сообщение внизу окна.
+export component Snackbar inherits Rectangle {
+    in property <string> text;
+    in property <bool> shown;
+    in property <bool> is-error;
+    height: 48px;
+    width: min(lbl.preferred-width + 48px, 560px);
+    border-radius: Theme.corner-s + 4px;
+    background: is-error ? Theme.error-container : Theme.inverse-surface;
+    opacity: shown ? 1 : 0;
+    transform-scale: shown ? 1 : 0.92;
+    animate opacity { duration: 200ms; easing: cubic-bezier(0.34, 0.80, 0.34, 1.00); }
+    animate transform-scale { duration: 350ms; easing: cubic-bezier(0.42, 1.67, 0.21, 0.90); }
+    drop-shadow-blur: 12px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: #00000030;
+    lbl := Text {
+        x: 24px;
+        width: parent.width - 48px;
+        text: root.text;
+        vertical-alignment: center;
+        overflow: elide;
+        color: root.is-error ? Theme.on-error-container : Theme.inverse-on-surface;
+        font-family: Theme.font-text;
+        font-size: 14px;
+    }
+}
+
+/// Заголовок раздела.
+export component SectionTitle inherits Text {
+    color: Theme.primary;
+    font-family: Theme.font-text;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+/// Крупный заголовок страницы.
+export component PageTitle inherits Text {
+    color: Theme.on-surface;
+    font-family: Theme.font-display;
+    font-size: 32px;
+    font-weight: 500;
+}
+
+/// Обычный текст.
+export component Body inherits Text {
+    color: Theme.on-surface-variant;
+    font-family: Theme.font-text;
+    font-size: 14px;
+    wrap: word-wrap;
+}
+
+/// Определённый волнистый индикатор (M3 Expressive): пройденная часть — волна, остаток — ровная дорожка.
+export component WavyProgressBar inherits Rectangle {
+    in property <float> progress;
+    in property <color> tint: Theme.primary;
+    height: 12px;
+    min-width: 0px;
+    preferred-width: 100%;
+    horizontal-stretch: 1;
+    property <length> done: self.width * clamp(progress, 0, 1);
+    animate done { duration: 500ms; easing: cubic-bezier(0.38, 1.21, 0.22, 1.00); }
+    property <float> t: animation-tick() / 1ms;
+    Rectangle {
+        x: min(root.done + 6px, root.width);
+        width: max(0px, root.width - root.done - 6px);
+        y: 4px;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.secondary-container;
+    }
+    Rectangle {
+        x: root.width - 4px;
+        y: 4px;
+        width: 4px;
+        height: 4px;
+        border-radius: 2px;
+        background: root.tint;
+    }
+    // Волна фиксированного масштаба в обрезающем прямоугольнике; сдвиг влево даёт бегущую волну.
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: root.done;
+        height: 12px;
+        clip: true;
+        Path {
+            x: -mod(root.t * 0.04, 40) * 1px;
+            y: 0;
+            width: 480px;
+            height: 12px;
+            commands: Shapes.wave;
+            viewbox-width: 480;
+            viewbox-height: 12;
+            // без вписывания: иначе Path уменьшает фигуру на толщину линии
+            fit: preserve;
+            fill: transparent;
+            stroke: root.tint;
+            stroke-width: 4px;
+            stroke-line-cap: round;
+        }
+    }
+}

@@ -1,0 +1,93 @@
+// Цветовые роли Material 3 (схема от бирюзового исходного цвета), типографика и движение.
+// Тёмная тема следует системе или выбору пользователя (Theme.mode).
+
+import { Palette } from "std-widgets.slint";
+
+export global Theme {
+    /// 0 — как в системе, 1 — светлая, 2 — тёмная.
+    in-out property <int> mode: 0;
+    out property <bool> dark: mode == 2 || (mode == 0 && Palette.color-scheme == ColorScheme.dark);
+
+    // Шрифты задаёт Rust: на Windows 10 нет Segoe UI Variable.
+    in-out property <string> font-text: "Segoe UI Variable Text";
+    in-out property <string> font-display: "Segoe UI Variable Display";
+
+    // --- основные роли ---
+    out property <color> primary: dark ? #80d5d4 : #006a6a;
+    out property <color> on-primary: dark ? #003737 : #ffffff;
+    out property <color> primary-container: dark ? #004f4f : #9cf1f0;
+    out property <color> on-primary-container: dark ? #9cf1f0 : #002020;
+
+    out property <color> secondary: dark ? #b0cccb : #4a6363;
+    out property <color> secondary-container: dark ? #324b4b : #cce8e7;
+    out property <color> on-secondary-container: dark ? #cce8e7 : #051f1f;
+
+    out property <color> tertiary: dark ? #b3c8e8 : #4b607c;
+    out property <color> tertiary-container: dark ? #334863 : #d3e4ff;
+    out property <color> on-tertiary-container: dark ? #d3e4ff : #041c35;
+
+    out property <color> error: dark ? #ffb4ab : #ba1a1a;
+    out property <color> on-error: dark ? #690005 : #ffffff;
+    out property <color> error-container: dark ? #93000a : #ffdad6;
+    out property <color> on-error-container: dark ? #ffdad6 : #410002;
+
+    // Дополнительная роль «внимание» (янтарная) для режима наблюдения и предупреждений.
+    out property <color> warn: dark ? #f3be5f : #7c5800;
+    out property <color> warn-container: dark ? #5d4200 : #ffdea6;
+    out property <color> on-warn-container: dark ? #ffdea6 : #271900;
+
+    // --- поверхности ---
+    out property <color> surface: dark ? #0e1514 : #f4fbfa;
+    out property <color> surface-dim: dark ? #0e1514 : #d5dbda;
+    out property <color> surface-container-lowest: dark ? #090f0f : #ffffff;
+    out property <color> surface-container-low: dark ? #161d1d : #eef5f4;
+    out property <color> surface-container: dark ? #1a2121 : #e9efee;
+    out property <color> surface-container-high: dark ? #252b2b : #e3e9e8;
+    out property <color> surface-container-highest: dark ? #303636 : #dde4e3;
+    out property <color> on-surface: dark ? #dde4e3 : #161d1d;
+    out property <color> on-surface-variant: dark ? #bec9c8 : #3f4948;
+    out property <color> outline: dark ? #889392 : #6f7979;
+    out property <color> outline-variant: dark ? #3f4948 : #bec9c8;
+    out property <color> inverse-surface: dark ? #dde4e3 : #2b3231;
+    out property <color> inverse-on-surface: dark ? #2b3231 : #ecf2f1;
+    out property <color> inverse-primary: dark ? #006a6a : #80d5d4;
+    out property <color> scrim: #000000;
+
+    // --- форма (M3 Expressive: крупные скругления) ---
+    out property <length> corner-xs: 4px;
+    out property <length> corner-s: 8px;
+    out property <length> corner-m: 12px;
+    out property <length> corner-l: 16px;
+    out property <length> corner-xl: 28px;
+    out property <length> corner-xxl: 36px;
+}
+
+/// Цвета тона состояния: 0 — нейтральный, 1 — защищено, 2 — внимание, 3 — тревога, 4 — пауза.
+export global Tone {
+    pure public function container(t: int) -> color {
+        if (t == 1) { return Theme.primary-container; }
+        if (t == 2) { return Theme.warn-container; }
+        if (t == 3) { return Theme.error-container; }
+        if (t == 4) { return Theme.secondary-container; }
+        return Theme.surface-container-high;
+    }
+    pure public function on-container(t: int) -> color {
+        if (t == 1) { return Theme.on-primary-container; }
+        if (t == 2) { return Theme.on-warn-container; }
+        if (t == 3) { return Theme.on-error-container; }
+        if (t == 4) { return Theme.on-secondary-container; }
+        return Theme.on-surface;
+    }
+    pure public function accent(t: int) -> color {
+        if (t == 1) { return Theme.primary; }
+        if (t == 2) { return Theme.warn; }
+        if (t == 3) { return Theme.error; }
+        if (t == 4) { return Theme.secondary; }
+        return Theme.outline;
+    }
+    pure public function on-accent(t: int) -> color {
+        if (t == 1) { return Theme.on-primary; }
+        if (t == 3) { return Theme.on-error; }
+        return Theme.surface;
+    }
+}

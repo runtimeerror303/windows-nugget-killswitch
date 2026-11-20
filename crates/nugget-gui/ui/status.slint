@@ -1,0 +1,242 @@
+import { Theme, Tone, Icons, Icon, Button, IconButton, ButtonGroup, Card, SwitchRow, ShapeBadge,
+    LoadingIndicator, WavyProgress, Banner, SectionTitle, Body } from "@m3";
+
+export struct StatusView {
+    connected: bool,
+    /// 0 — нейтральный, 1 — защищено, 2 — внимание, 3 — тревога, 4 — пауза.
+    tone: int,
+    title: string,
+    subtitle: string,
+    address: string,
+    tunnel: string,
+    checked: string,
+    observe: bool,
+    strict: bool,
+    paused: bool,
+    blocked: bool,
+    /// Главное действие: 0 — нет, 1 — проверить, 2 — принять IP, 3 — восстановить сеть, 4 — возобновить.
+    primary: int,
+    config-error: string,
+}
+
+component InfoPill inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <string> value;
+    in property <color> fg;
+    border-radius: 20px;
+    background: fg.with-alpha(0.08);
+    min-height: 56px;
+    horizontal-stretch: 1;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Icon { data: root.icon; tint: root.fg.with-alpha(0.8); width: 20px; height: 20px; }
+        }
+        VerticalLayout {
+            alignment: center;
+            Text {
+                text: root.label;
+                color: root.fg.with-alpha(0.72);
+                font-family: Theme.font-text;
+                font-size: 12px;
+            }
+            Text {
+                text: root.value;
+                color: root.fg;
+                font-family: Theme.font-text;
+                font-size: 14px;
+                font-weight: 600;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+/// Большая карточка состояния.
+component Hero inherits Rectangle {
+    in property <StatusView> s;
+    in property <int> turn;
+    in property <bool> busy;
+    property <color> fg: Tone.on-container(s.tone);
+    border-radius: Theme.corner-xxl;
+    background: Tone.container(s.tone);
+    animate background { duration: 300ms; easing: cubic-bezier(0.34, 0.88, 0.34, 1.00); }
+    clip: true;
+
+    VerticalLayout {
+        padding: 28px;
+        spacing: 20px;
+        HorizontalLayout {
+            spacing: 20px;
+            VerticalLayout {
+                alignment: start;
+                ShapeBadge {
+                    tone: root.s.tone;
+                    turn: root.turn;
+                    icon: !root.s.connected ? Icons.error
+                        : root.s.tone == 1 ? Icons.shield-check
+                        : root.s.tone == 3 ? Icons.lock
+                        : root.s.paused ? Icons.pause
+                        : root.s.observe && root.s.tone == 2 ? Icons.visibility
+                        : Icons.shield;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 6px;
+                Text {
+                    text: root.s.title;
+                    color: root.fg;
+                    font-family: Theme.font-display;
+                    font-size: 34px;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.s.subtitle;
+                    color: root.fg.with-alpha(0.8);
+                    font-family: Theme.font-text;
+                    font-size: 15px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        if root.s.connected: HorizontalLayout {
+            spacing: 8px;
+            InfoPill { icon: Icons.globe; label: "Внешний IP"; value: root.s.address; fg: root.fg; horizontal-stretch: 2; }
+            InfoPill { icon: Icons.vpn; label: "Туннель"; value: root.s.tunnel; fg: root.fg; }
+            InfoPill { icon: Icons.schedule; label: "Проверено"; value: root.s.checked; fg: root.fg; }
+        }
+        if root.busy || !root.s.connected: WavyProgress { tint: root.fg.with-alpha(0.6); }
+    }
+}
+
+export component StatusPage inherits VerticalLayout {
+    in property <StatusView> s;
+    in property <int> turn;
+    in property <bool> busy;
+    in property <bool> elevated;
+    callback action(string);
+    callback open-pause-menu(length, length);
+
+    spacing: 16px;
+    alignment: start;
+
+    Hero { s: root.s; turn: root.turn; busy: root.busy; }
+
+    if s.config-error != "": Banner {
+        tone: 2;
+        icon: Icons.error;
+        title: "Ошибка в настройках";
+        text: root.s.config-error + "\nСлужба работает с последними корректными настройками.";
+    }
+
+    // Действия: одно главное по ситуации и пауза.
+    if s.connected: HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        if root.s.primary == 1: Button {
+            text: "Проверить сейчас";
+            icon: Icons.refresh;
+            kind: 0;
+            button-height: 48px;
+            enabled: !root.busy;
+            clicked => { root.action("check"); }
+        }
+        if root.s.primary == 2: Button {
+            text: "Принять текущий IP";
+            icon: Icons.check;
+            kind: 0;
+            button-height: 48px;
+            shield: !root.elevated;
+            clicked => { root.action("accept"); }
+        }
+        if root.s.primary == 3: Button {
+            text: "Восстановить сеть";
+            icon: Icons.power;
+            kind: 4;
+            button-height: 48px;
+            shield: !root.elevated;
+            clicked => { root.action("recover"); }
+        }
+        if root.s.primary == 4: Button {
+            text: "Возобновить защиту";
+            icon: Icons.play;
+            kind: 0;
+            button-height: 48px;
+            shield: !root.elevated;
+            clicked => { root.action("resume"); }
+        }
+        if root.s.primary != 1 && !root.s.blocked: Button {
+            text: "Проверить";
+            icon: Icons.refresh;
+            kind: 1;
+            button-height: 48px;
+            enabled: !root.busy;
+            clicked => { root.action("check"); }
+        }
+        if !root.s.paused && !root.s.blocked: Button {
+            text: "Пауза";
+            icon: Icons.pause;
+            kind: 1;
+            button-height: 48px;
+            shield: !root.elevated;
+            clicked => { root.open-pause-menu(self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+        }
+    }
+
+    if s.connected: Card {
+        level: 1;
+        VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+            HorizontalLayout {
+                spacing: 8px;
+                SectionTitle { text: "Режим"; vertical-alignment: center; }
+                if !root.elevated: VerticalLayout {
+                    alignment: center;
+                    Icon { data: Icons.shield; tint: Theme.on-surface-variant.with-alpha(0.6); width: 14px; height: 14px; }
+                }
+            }
+            ButtonGroup {
+                items: ["Наблюдение", "Защита"];
+                selected: root.s.observe ? 0 : 1;
+                enabled: !root.s.blocked;
+                activated(i) => { root.action(i == 0 ? "observe:on" : "observe:off"); }
+            }
+            Body {
+                text: root.s.observe
+                    ? "Срабатывания только показываются в уведомлениях и журнале — сеть не блокируется. Хорошо для первых дней."
+                    : "При утечке служба закрывает интернет для всех программ, кроме AmneziaVPN, до вашего решения.";
+            }
+        }
+    }
+
+    if s.connected: Card {
+        level: 1;
+        SwitchRow {
+            icon: Icons.lock;
+            title: "Строгий режим";
+            supporting: "Сеть закрыта при загрузке Windows и при смене сети, пока туннель и адрес не подтверждены";
+            checked: root.s.strict;
+            toggled(v) => { root.action(v ? "strict:on" : "strict:off"); }
+        }
+    }
+
+    if !s.connected: Card {
+        level: 1;
+        HorizontalLayout {
+            padding: 20px;
+            spacing: 16px;
+            VerticalLayout { alignment: center; LoadingIndicator { size: 36px; } }
+            Body {
+                text: "Переподключаюсь к службе Nugget Killswitch. Если служба остановлена, запустите её или переустановите программу.";
+                vertical-alignment: center;
+            }
+        }
+    }
+}
